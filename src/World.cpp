@@ -201,7 +201,7 @@ void World::buildRoyalGarden() {
         const float hz = std::max(0.15f, (z1 - z0) * 0.5f);
         // Capsule-ish top: flattened sphere stretched to the hedge footprint.
         addMesh("hedge_cap", makeSphereMesh(1.0f, 10, 7),
-                trs({mx, h * 0.75f, mz}, 0, {hx, h * 0.35f, hz}), hedge, true,
+                trs({mx, h * 0.75f, mz}, 0, {hx * 1.0f, h * 0.35f, hz}), hedge, true,
                 WorldMaterial::Hedge);
     };
     for (int side : {-1, 1}) {
@@ -228,21 +228,34 @@ void World::buildRoyalGarden() {
     MeshData cone = makeConeMesh(0.55f, 2.4f, 14);
     MeshData ball = makeSphereMesh(0.55f, 14, 10);
     MeshData stem = makeCylinderMesh(0.08f, 0.7f, 8);
+    constexpr float kFountainClrRadius = 7.2f;
+    constexpr float kFountainClrSqr = kFountainClrRadius * kFountainClrRadius;
     for (int side : {-1, 1}) {
-        for (int i = 0; i < 8; ++i) {
-            const float z = -40.0f + i * 8.0f;
-            const float x = static_cast<float>(side) * 4.4f;
+        const float s = static_cast<float>(side);
+        for (int i = 0; i < 9; ++i) {
+            const float z = -32.0f + i * 8.0f;
+            const float x = s * 4.4f;
+
+            if ((x  * x + z * z) < kFountainClrSqr) continue;
             const float y = terrain_.heightAt(x, z);
-            addMesh("topiary_cone", cone, trs({x, y, z}, 0, {1, 1, 1}), hedgeDark, true,
+
+            if((i % 2) == 0){
+                 addMesh("topiary_cone", cone, trs({x, y, z}, 0, {1, 1, 1}), hedgeDark, true,
                     WorldMaterial::Hedge);
-            addMesh("topiary_stem", stem,
-                    trs({x * 1.0f + static_cast<float>(side) * 1.8f, y + 0.35f, z}, 0, {1, 1, 1}),
+
+            }else{
+                 addMesh("topiary_stem", stem,
+                    trs({x, y + 0.35f, z}, 0, {1, 1, 1}),
                     {0.35f, 0.22f, 0.12f});
             addMesh("topiary_ball", ball,
-                    trs({x + static_cast<float>(side) * 1.8f, y + 1.1f, z}, 0, {1, 1, 1}), hedge, true,
+                    trs({x, y + 1.1f, z}, 0, {1, 1, 1}), hedge, true,
                     WorldMaterial::Hedge);
+
+            }
+          
         }
     }
+
 
     // ---- Central fountain (Apollo basin) ----
     addMesh("fountain_base", makeCylinderMesh(6.2f, 0.55f, 36), trs({0, 0.15f, 0}, 0, {1, 1, 1}),
@@ -492,6 +505,10 @@ void World::buildRoyalGarden() {
             const float z = -36.0f + i * 9.0f;
             const float x = static_cast<float>(side) * 8.5f;
             const float y = terrain_.heightAt(x, z);
+
+            if(std::hypot(x,z) < (6.2f + 0.99f + 1.5f)) continue;
+
+
             addBox("plinth", {x - 0.7f, y, z - 0.7f}, {x + 0.7f, y + 1.1f, z + 0.7f}, stone, true,
                    WorldMaterial::Stone);
             addMesh("statue", makeTaperedTrunk(0.28f, 0.16f, 1.8f, 8),
