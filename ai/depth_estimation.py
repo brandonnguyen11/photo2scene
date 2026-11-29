@@ -144,6 +144,25 @@ def normalize(depth: np.ndarray) -> tuple[np.ndarray, float, float]:
         return np.zeros_like(depth), float(lo), float(hi)
     return np.clip((depth - lo) / (hi - lo), 0.0, 1.0), float(lo), float(hi)
 
+def extract_subject(image_rgb: np.ndarray) -> tuple[np.ndarray, dict]:
+    """Remove the background and return the subject with transparency."""
+    from PIL import Image
+    from rembg import new_session, remove
+
+    t0 = time.perf_counter()
+
+    session = new_session("u2net")
+    result = remove(Image.fromarray(image_rgb), session=session)
+
+    subject_rgba = np.asarray(result.convert("RGBA"), dtype=np.uint8)
+
+    info = {
+        "segmentation_model": "u2net",
+        "segmentation_ms": round((time.perf_counter() - t0) * 1000, 1),
+    }
+
+    return subject_rgba, info
+
 
 # ---------------------------------------------------------------------------
 # Output
@@ -174,7 +193,9 @@ def main() -> int:
         return EXIT_BAD_INPUT
 
     image_rgb = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2RGB)
+    
     try:
+        subject_rgba, segmentation_info = extract_subject(image_rgb)
         if args.dummy:
             raw, info = estimate_depth_dummy(image_rgb)
         else:
@@ -187,6 +208,7 @@ def main() -> int:
         print(f"ERROR: Depth model failed: {type(e).__name__}: {e}", file=sys.stderr)
         return EXIT_MODEL_ERROR
 
+    info.update(segmentation_info)
     depth01, raw_min, raw_max = normalize(raw)
 
     out_dir = Path(args.output_dir)
@@ -199,7 +221,8 @@ def main() -> int:
         "meta": out_dir / f"{name}_meta.json",
     }
     try:
-        write_png(paths["rgb"], image_bgr)
+        subject_bgra = cv2.cvtColor(subject_rgba, cv2.COLOR_RGBA2BGRA)
+        write_png(paths["rgb"], subject_bgra)
         write_png(paths["depth16"], np.round(depth01 * 65535.0).astype(np.uint16))
         vis = cv2.applyColorMap(np.round(depth01 * 255.0).astype(np.uint8), cv2.COLORMAP_INFERNO)
         write_png(paths["depth_vis"], vis)

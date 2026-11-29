@@ -19,6 +19,7 @@ struct DepthImage {
     int width = 0;
     int height = 0;
     std::vector<float> values;  // width * height, in [0, 1]
+    std::vector<unsigned char> mask;  // 255 = subject, 0 = background; empty = no mask
 
     bool empty() const { return width <= 0 || height <= 0 || values.empty(); }
     float at(int x, int y) const { return values[static_cast<size_t>(y) * width + x]; }

@@ -131,7 +131,19 @@ ReconstructionResult reconstructMesh(const DepthImage& depth, const Reconstructi
             const size_t k = static_cast<size_t>(j) * cols + i;
             float d = grid[k];
             if (s.invertDepth) d = 1.0f - d;
-            if (s.backgroundClip > 0.0f && !s.flatPlane && d < s.backgroundClip) valid[k] = 0;
+            
+            // Exclude transparent background pixels from the 3D mesh.
+        if (!depth.mask.empty()) {
+            const int maskX = static_cast<int>(
+                std::round(static_cast<float>(i) * (depth.width - 1) / (cols - 1)));
+            const int maskY = static_cast<int>(
+                std::round(static_cast<float>(j) * (depth.height - 1) / (rows - 1)));
+
+            const size_t maskIndex = static_cast<size_t>(maskY) * depth.width + maskX;
+            if (depth.mask[maskIndex] < 128) valid[k] = 0;
+        }
+
+        if (s.backgroundClip > 0.0f && !s.flatPlane && d < s.backgroundClip) valid[k] = 0;
 
             const float z = s.flatPlane ? flatZ : mapDepthToDistance(grid[k], s);
             zs[k] = z;

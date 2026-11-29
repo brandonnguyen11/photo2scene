@@ -26,7 +26,7 @@ struct DepthEstimatorConfig {
     std::string pythonExe;   // e.g. "python3", or a venv interpreter
     std::string scriptPath;  // ai/depth_estimation.py
     std::string outputDir;   // where results are written (cache/)
-    std::string device = "auto";   // auto | cpu | cuda | mps
+    std::string device = "cpu";   // auto | cpu | cuda | mps
     std::string model = "small";   // small | base | large
     bool dummy = false;      // synthetic depth, no model (pipeline testing)
 };

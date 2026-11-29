@@ -361,6 +361,7 @@ bool App::loadImage(const std::string& path) {
     imagePathInput_ = path;
     photoName_ = fs::u8path(path).stem().u8string();
     originalPreview_.create(img, false);
+
     photo_ = std::move(img);
     photoTexture_.create(photo_);
     depth_ = DepthImage{};
@@ -465,8 +466,17 @@ void App::pollDepthJob() {
     }
     // Use Python's preprocessed RGB as the texture: it has the same orientation
     // (EXIF applied) and resolution as the depth map, so they line up exactly.
+    // Use Python's preprocessed RGB as the texture.
     photo_ = std::move(rgb);
     photoTexture_.create(photo_);
+
+    // Build the subject mask from the PNG's alpha channel.
+    depth.mask.resize(static_cast<size_t>(photo_.width) * photo_.height);
+
+    for (size_t i = 0; i < depth.mask.size(); ++i) {
+        depth.mask[i] = photo_.pixels[i * 4 + 3] >= 128 ? 255 : 0;
+    }
+
     depthPathInput_ = r.depthPath;
     applyDepth(std::move(depth));
 
