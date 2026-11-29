@@ -103,6 +103,7 @@ private:
     std::string currentWorldId_ = "royal_garden";
     bool showPhotoInWorld_ = true;  // drop/load should appear in the world
     float photoHeightM_ = 1.70f;
+    int photoSpotIndex_ = 0;
 
     // Inputs
     std::string photoName_ = "demo";

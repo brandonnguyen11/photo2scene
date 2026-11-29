@@ -405,19 +405,14 @@ void App::placePhotoInWorld() {
     // human height, plant the feet on a photo spot, and face the spot's yaw.
     PhotoSpot spot;
     const auto& spots = world_.photoSpots();
-    if (!spots.empty()) spot = spots.front();
+    if (!spots.empty()) spot = spots[std::min<size_t>(static_cast<size_t>(photoSpotIndex_), spots.size() - 1)];
     else {
         spot.position = {0.0f, 0.0f, -8.0f};
         spot.facingYawDeg = 0.0f;
     }
 
     glm::vec3 pos = spot.position;
-
-    if (world_.desc().builder == "beach") {
-        pos.x += 8.0f; 
-    }
-
-    pos.y = world_.terrain().heightAt(pos.x, pos.z);
+    pos.y = std::max(world_.terrain().heightAt(pos.x, pos.z), spot.position.y);
 
     const float height = std::max(scene_.boundsMax().y - scene_.boundsMin().y, 0.15f);
     const float scale = photoHeightM_ / height;

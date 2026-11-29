@@ -311,16 +311,22 @@ void App::drawWorldSection() {
     helpMarker("Edit assets/worlds/*.json (e.g. lighting.timeOfDay) and reload — W-4.");
 
     const auto& spots = world_.photoSpots();
-    if (!spots.empty() && ImGui::BeginCombo("Photo spot", spots.front().name.c_str())) {
-        for (const PhotoSpot& s : spots) {
-            if (ImGui::Selectable(s.name.c_str())) {
-                glm::vec3 t = s.position;
-                t.y = world_.terrain().heightAt(t.x, t.z) + 1.4f;
-                camera_.setHome(t, 18.0f, glm::radians(s.facingYawDeg), glm::radians(12.0f), 50.0f);
-                camera_.reset();
+    if (!spots.empty()) {
+        if (photoSpotIndex_ >= static_cast<int>(spots.size())) photoSpotIndex_ = 0;
+        if (ImGui::BeginCombo("Photo spot", spots[photoSpotIndex_].name.c_str())) {
+            for (size_t si = 0; si < spots.size(); ++si) {
+                const PhotoSpot& s = spots[si];
+                if (ImGui::Selectable(s.name.c_str(), static_cast<int>(si) == photoSpotIndex_)) {
+                    photoSpotIndex_ = static_cast<int>(si);
+                    glm::vec3 t = s.position;
+                    t.y = world_.terrain().heightAt(t.x, t.z) + 1.4f;
+                    camera_.setHome(t, 18.0f, glm::radians(s.facingYawDeg), glm::radians(12.0f), 50.0f);
+                    camera_.reset();
+                    if (scene_.hasReconstruction()) placePhotoInWorld();
+                }
             }
+            ImGui::EndCombo();
         }
-        ImGui::EndCombo();
     }
 }
 
