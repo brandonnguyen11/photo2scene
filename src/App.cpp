@@ -412,6 +412,11 @@ void App::placePhotoInWorld() {
     }
 
     glm::vec3 pos = spot.position;
+
+    if (world_.desc().builder == "beach") {
+        pos.x += 8.0f; 
+    }
+
     pos.y = world_.terrain().heightAt(pos.x, pos.z);
 
     const float height = std::max(scene_.boundsMax().y - scene_.boundsMin().y, 0.15f);
