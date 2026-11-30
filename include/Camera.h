@@ -14,6 +14,7 @@ public:
     float distance = 2.0f;
     float yaw = 0.0f;    // radians
     float pitch = 0.0f;  // radians, clamped to avoid gimbal flip
+    float roll = 0.0f;   // radians, around the view direction (drone banking)
     float fovYDeg = 50.0f;
     float nearPlane = 0.01f;
     float farPlane = 500.0f;

@@ -16,6 +16,9 @@ in vec3 vNormal;
 in vec2 vUV;
 in vec4 vLightSpacePos;
 in float vViewDepth;
+in vec4 vColor;
+uniform bool uUseVertexColor;
+int gMaterial = 0;
 
 out vec4 FragColor;
 
@@ -133,7 +136,7 @@ float fbm21(vec2 p) {
 }
 
 vec3 proceduralAlbedo(vec3 baseLin) {
-    if (uMaterial == 1) { // grass lawn — patchy color + fine blades
+    if (gMaterial == 1) { // grass lawn — patchy color + fine blades
         float n = fbm21(vWorldPos.xz * 0.9);
         float patches = fbm21(vWorldPos.xz * 0.25);
         float blades = fbm21(vWorldPos.xz * 22.0);
@@ -144,7 +147,7 @@ vec3 proceduralAlbedo(vec3 baseLin) {
         col = mix(col, soil, smoothstep(0.62, 0.85, n) * 0.35);
         return col * mix(0.78, 1.22, blades);
     }
-    if (uMaterial == 2) { // gravel — multi-size pebbles
+    if (gMaterial == 2) { // gravel — multi-size pebbles
         float n = fbm21(vWorldPos.xz * 6.0);
         float peb = noise21(vWorldPos.xz * 32.0);
         float peb2 = noise21(vWorldPos.xz * 54.0 + 3.1);
@@ -155,14 +158,14 @@ vec3 proceduralAlbedo(vec3 baseLin) {
         mid = mix(mid, light * 1.1, step(0.85, peb2) * 0.5);
         return mid;
     }
-    if (uMaterial == 3) { // leafy hedge
+    if (gMaterial == 3) { // leafy hedge
         float n = fbm21(vWorldPos.xz * 3.5 + vWorldPos.y * 2.8);
         float leaf = fbm21(vWorldPos.xy * 22.0 + vWorldPos.z * 22.0);
         vec3 tip = baseLin * vec3(1.2, 1.35, 0.9);
         vec3 deep = baseLin * 0.45;
         return mix(deep, tip, n) * mix(0.85, 1.25, leaf);
     }
-    if (uMaterial == 4) { // sand — dunes, ripples, wet shore
+    if (gMaterial == 4) { // sand — dunes, ripples, wet shore
         float n = fbm21(vWorldPos.xz * 1.4);
         float fine = fbm21(vWorldPos.xz * 9.0);
         float rip = sin(vWorldPos.x * 4.5 + n * 6.0 + vWorldPos.z * 0.8) * 0.5 + 0.5;
@@ -174,7 +177,7 @@ vec3 proceduralAlbedo(vec3 baseLin) {
         col = mix(col, wet, wetness * 0.85);
         return col * mix(0.97, 1.03, rip);
     }
-    if (uMaterial == 5) { // stone / masonry
+    if (gMaterial == 5) { // stone / masonry
         float n = fbm21(vWorldPos.xz * 2.2 + vWorldPos.y * 2.2);
         // Fake mortar lines on large faces.
         vec2 brick = fract(vec2(vWorldPos.x + vWorldPos.z * 0.15, vWorldPos.y) * vec2(0.55, 0.85));
@@ -182,19 +185,19 @@ vec3 proceduralAlbedo(vec3 baseLin) {
         vec3 col = baseLin * mix(0.7, 1.25, n);
         return mix(col, col * 0.55, clamp(mortar, 0.0, 1.0) * 0.65);
     }
-    if (uMaterial == 7) { // wood grain
+    if (gMaterial == 7) { // wood grain
         float g = fbm21(vec2(vWorldPos.x * 0.8 + vWorldPos.z * 0.8, vWorldPos.y * 6.0));
         float rings = abs(sin(vWorldPos.y * 18.0 + g * 4.0));
         vec3 light = baseLin * 1.25;
         vec3 dark = baseLin * 0.55;
         return mix(dark, light, rings) * mix(0.9, 1.1, g);
     }
-    if (uMaterial == 8) { // stucco / plaster walls
+    if (gMaterial == 8) { // stucco / plaster walls
         float n = fbm21(vWorldPos.xz * 4.0 + vWorldPos.y * 4.0);
         float speck = step(0.82, noise21(vWorldPos.xy * 30.0 + vWorldPos.z * 30.0));
         return baseLin * mix(0.88, 1.12, n) * mix(1.0, 0.82, speck);
     }
-    if (uMaterial == 9) { // bark
+    if (gMaterial == 9) { // bark
         float vert = fbm21(vec2(vWorldPos.x * 8.0 + vWorldPos.z * 8.0, vWorldPos.y * 1.2));
         float crack = step(0.78, noise21(vec2(vWorldPos.y * 3.0, atan(vWorldPos.z, vWorldPos.x) * 4.0)));
         return baseLin * mix(0.55, 1.3, vert) * mix(1.0, 0.65, crack);
@@ -203,8 +206,10 @@ vec3 proceduralAlbedo(vec3 baseLin) {
 }
 
 void main() {
+    gMaterial = uUseVertexColor ? int(vColor.a * 255.0 + 0.5) : uMaterial;
+    vec3 base = uUseVertexColor ? vColor.rgb : uBaseColor;
     vec3 albedo = uUseTexture ? srgbToLinear(texture(uAlbedoTex, vUV).rgb)
-                              : srgbToLinear(uBaseColor);
+                              : srgbToLinear(base);
     albedo = proceduralAlbedo(albedo);
     if (uChecker) {
         vec2 cell = floor(vWorldPos.xz * 2.0);
@@ -214,10 +219,10 @@ void main() {
     vec3 N = normalize(vNormal);
     if (!gl_FrontFacing) N = -N;   // two-sided shading for the open depth surface
     // Procedural normal detail — stronger on terrain, subtler on props.
-    if (uMaterial == 1 || uMaterial == 4 || uMaterial == 2 || uMaterial == 5 ||
-        uMaterial == 7 || uMaterial == 8 || uMaterial == 9 || uMaterial == 3) {
-        float scale = (uMaterial == 4 || uMaterial == 1) ? 4.5 : 2.8;
-        float strength = (uMaterial == 4) ? 0.55 : ((uMaterial == 1) ? 0.4 : 0.28);
+    if (gMaterial == 1 || gMaterial == 4 || gMaterial == 2 || gMaterial == 5 ||
+        gMaterial == 7 || gMaterial == 8 || gMaterial == 9 || gMaterial == 3) {
+        float scale = (gMaterial == 4 || gMaterial == 1) ? 4.5 : 2.8;
+        float strength = (gMaterial == 4) ? 0.55 : ((gMaterial == 1) ? 0.4 : 0.28);
         float nx = fbm21(vWorldPos.xz * scale + vWorldPos.y * 0.5) - 0.5;
         float nz = fbm21(vWorldPos.xz * scale + 9.1) - 0.5;
         float ny = fbm21(vWorldPos.xy * scale + 2.3) - 0.5;

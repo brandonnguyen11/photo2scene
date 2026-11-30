@@ -1,0 +1,24 @@
+{
+  "id": "versailles",
+  "name": "Versailles",
+  "builder": "versailles",
+  "terrain": {
+    "type": "custom",
+    "size": 2600,
+    "resolution": 800,
+    "maxHeight": 30,
+    "baseColor": [0.23, 0.36, 0.14]
+  },
+  "lighting": {
+    "timeOfDay": 17.6,
+    "latitude": 48.8,
+    "turbidity": 2.6,
+    "wind": 0.4,
+    "fog": 0.004,
+    "cloudCover": 0.35,
+    "northYaw": 235.0
+  },
+  "grassCount": 220000,
+  "grassFar": 75,
+  "photoSpots": []
+}

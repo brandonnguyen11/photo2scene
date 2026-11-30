@@ -4,6 +4,7 @@
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
 layout(location = 2) in vec2 aUV;
+layout(location = 3) in vec4 aColor;   // batched worlds: sRGB color + material id
 
 uniform mat4 uModel;
 uniform mat4 uView;
@@ -16,6 +17,7 @@ out vec3 vNormal;
 out vec2 vUV;
 out vec4 vLightSpacePos;
 out float vViewDepth;
+out vec4 vColor;
 
 void main() {
     vec4 world = uModel * vec4(aPos, 1.0);
@@ -25,5 +27,6 @@ void main() {
     vUV = aUV;
     vLightSpacePos = uLightSpace * world;
     vViewDepth = -viewPos.z;
+    vColor = aColor;
     gl_Position = uProj * viewPos;
 }

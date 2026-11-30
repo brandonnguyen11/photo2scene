@@ -1,5 +1,7 @@
 #include "World.h"
 
+#include "ArchKit.h"
+
 #include <nlohmann/json.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -23,6 +25,36 @@ glm::mat4 trs(const glm::vec3& t, float yawDeg, const glm::vec3& s) {
 }
 
 }  // namespace
+
+// Three curved, tapered blades per clump; uv.y = height fraction (0 root, 1 tip).
+MeshData makeGrassClumpMesh() {
+    MeshData m;
+    const int segs = 4;
+    for (int b = 0; b < 3; ++b) {
+        const float yaw = b * 2.094f + 0.3f;
+        const float lean = 0.12f + 0.06f * b;
+        const float h = 0.42f + 0.12f * ((b * 7) % 3) / 2.0f;
+        const glm::vec3 side(std::cos(yaw), 0.0f, std::sin(yaw));
+        const glm::vec3 fwd(-side.z, 0.0f, side.x);
+        const glm::vec3 offset = fwd * 0.03f * (b - 1.0f);
+        const uint32_t base = static_cast<uint32_t>(m.vertices.size());
+        for (int i = 0; i <= segs; ++i) {
+            const float t = static_cast<float>(i) / segs;
+            const float w = 0.022f * (1.0f - t * 0.92f);
+            const glm::vec3 c = offset + fwd * (lean * t * t) + glm::vec3(0.0f, h * t, 0.0f);
+            const glm::vec3 tangent = glm::normalize(fwd * (2.0f * lean * t) + glm::vec3(0.0f, h, 0.0f));
+            const glm::vec3 n = glm::normalize(glm::cross(side, tangent));
+            m.vertices.push_back({c - side * w, n, {0.0f, t}});
+            m.vertices.push_back({c + side * w, n, {1.0f, t}});
+        }
+        for (int i = 0; i < segs; ++i) {
+            const uint32_t a = base + 2 * i;
+            m.indices.insert(m.indices.end(), {a, a + 1, a + 2, a + 1, a + 3, a + 2});
+        }
+    }
+    m.computeBounds();
+    return m;
+}
 
 bool World::loadFromFile(const std::string& path, std::string* error) {
     std::ifstream in(path);
@@ -71,6 +103,8 @@ bool World::loadFromFile(const std::string& path, std::string* error) {
         }
     }
     d.grassCount = j.value("grassCount", 60000);
+    d.grassFar = j.value("grassFar", 70.0f);
+    if (j.contains("lighting")) d.sky.northYawDeg = j["lighting"].value("northYaw", 0.0f);
     if (j.contains("photoSpots")) {
         for (const auto& s : j["photoSpots"]) {
             PhotoSpot spot;
@@ -90,7 +124,14 @@ bool World::loadFromDesc(const WorldDesc& desc, std::string* error) {
     desc_ = desc;
     sky_.settings = desc.sky;
 
-    if (!terrain_.build(desc.terrain)) {
+    TerrainDesc td = desc.terrain;
+    terrainSplat_ = false;
+    if (desc.builder == "versailles") {
+        td.heightFn = versaillesHeight;
+        td.splatFn = versaillesSplat;
+        terrainSplat_ = true;
+    }
+    if (!terrain_.build(td)) {
         if (error) *error = "Failed to build terrain";
         return false;
     }
@@ -100,10 +141,30 @@ bool World::loadFromDesc(const WorldDesc& desc, std::string* error) {
         buildBeach();
     } else if (desc.builder == "forest") {
         buildForest();
+    } else if (desc.builder == "versailles") {
+        buildVersailles();
     } else {
         buildRoyalGarden();
     }
 
+    // Legacy single water sheet -> water body.
+    if (desc_.hasWater && waterGpu_.valid()) {
+        WaterBody w;
+        w.mesh = std::move(waterGpu_);
+        w.model = glm::translate(glm::mat4(1.0f),
+                                 glm::vec3(desc_.waterCenter.x, desc_.waterLevel, desc_.waterCenter.z));
+        w.level = desc_.waterLevel;
+        w.waveScale = desc_.waterWaveScale;
+        w.clipRadius = desc_.waterCircular ? desc_.waterRadius : 0.0f;
+        w.shoreZ = desc_.waterShoreZ;
+        w.deepColor = waterDeep_;
+        w.shallowColor = waterShallow_;
+        w.clarity = desc_.builder == "beach" ? 0.8f : 1.0f;
+        waters_.push_back(std::move(w));
+    }
+
+    batch_.upload(builder_.build());
+    builder_.clear();
     finishBounds();
     return true;
 }
@@ -111,6 +172,12 @@ bool World::loadFromDesc(const WorldDesc& desc, std::string* error) {
 void World::shutdown() {
     for (WorldObject& o : objects_) o.mesh.destroy();
     objects_.clear();
+    builder_.clear();
+    batch_.destroy();
+    forest_.destroy();
+    waters_.clear();
+    lights_.clear();
+    jets_.clear();
     terrainGpu_.destroy();
     backdropGpu_.destroy();
     waterGpu_.destroy();
@@ -130,14 +197,22 @@ void World::addBox(const std::string& name, const glm::vec3& minC, const glm::ve
 
 void World::addMesh(const std::string& name, MeshData data, const glm::mat4& model,
                     const glm::vec3& color, bool castShadow, WorldMaterial material) {
-    WorldObject obj;
-    obj.name = name;
-    obj.mesh.upload(data);
-    obj.model = model;
-    obj.baseColor = color;
-    obj.material = material;
-    obj.castsShadow = castShadow;
-    objects_.push_back(std::move(obj));
+    (void)name;
+    builder_.add(data, model, color, matId(material), castShadow);
+}
+
+WaterBody& World::addWater(MeshData mesh, const glm::mat4& model, float level, float waveScale,
+                           const glm::vec3& deep, const glm::vec3& shallow, float clarity) {
+    WaterBody w;
+    w.mesh.upload(mesh);
+    w.model = model;
+    w.level = level;
+    w.waveScale = waveScale;
+    w.deepColor = deep;
+    w.shallowColor = shallow;
+    w.clarity = clarity;
+    waters_.push_back(std::move(w));
+    return waters_.back();
 }
 
 void World::buildGrass(int count, float minX, float maxX, float minZ, float maxZ,
@@ -160,13 +235,13 @@ void World::buildGrass(int count, float minX, float maxX, float minZ, float maxZ
         if (mask && !mask(x, z)) continue;
         const float y = terrain_.heightAt(x, z);
         GrassInstance g;
-        g.posScale = {x, y, z, us(rng)};
+        g.posScale = {x, y, z, us(rng) * grassScale_};
         g.yaw = uy(rng);
         g.phase = up(rng);
         instances.push_back(g);
     }
 
-    grassGpu_.upload(makeGrassBladeMesh());
+    grassGpu_.upload(makeGrassClumpMesh());
     if (!instances.empty()) {
         grassGpu_.setInstances(instances.data(), sizeof(GrassInstance), instances.size());
     }

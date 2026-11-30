@@ -23,8 +23,11 @@ public:
 
     // Loads, compiles and links. On failure returns false, fills *error and
     // leaves any previously loaded program untouched.
+    // `defines` is injected right after the #version line (e.g. "#define GRASS 1\n").
+    // Shader files may use  #include "file.glsl"  (resolved relative to the including
+    // file, then to shaders/include/).
     bool loadFromFiles(const std::string& vertexPath, const std::string& fragmentPath,
-                       std::string* error);
+                       std::string* error, const std::string& defines = "");
     bool loadFromSource(const std::string& vertexSrc, const std::string& fragmentSrc,
                         std::string* error, const std::string& label = "shader");
     // Re-reads the files passed to the last successful loadFromFiles().
@@ -41,6 +44,10 @@ public:
     void setVec3(const char* name, const glm::vec3& v) const;
     void setMat3(const char* name, const glm::mat3& m) const;
     void setMat4(const char* name, const glm::mat4& m) const;
+    void setVec4(const char* name, const glm::vec4& v) const;
+    void setMat4Array(const char* name, const glm::mat4* m, int count) const;
+    void setVec4Array(const char* name, const glm::vec4* v, int count) const;
+    void setFloatArray(const char* name, const float* v, int count) const;
 
     // String overloads (used for array-of-struct uniforms like "uPoints[2].color").
     void setBool(const std::string& n, bool v) const { setBool(n.c_str(), v); }
@@ -54,5 +61,6 @@ private:
     GLuint program_ = 0;
     std::string vertexPath_;
     std::string fragmentPath_;
+    std::string defines_;
     mutable std::unordered_map<std::string, GLint> locationCache_;
 };

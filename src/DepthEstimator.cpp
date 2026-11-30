@@ -95,8 +95,12 @@ DepthJobResult DepthEstimator::runJob(DepthEstimatorConfig cfg, std::string imag
     const fs::path logPath = outDir / (stem + "_log.txt");
     const fs::path rgbPath = outDir / (stem + "_rgb.png");
     const fs::path depthPath = outDir / (stem + "_depth16.png");
+    const fs::path maskPath = outDir / (stem + "_mask.png");
+    const fs::path albedoPath = outDir / (stem + "_albedo.png");
     fs::remove(rgbPath, ec);
     fs::remove(depthPath, ec);
+    fs::remove(maskPath, ec);
+    fs::remove(albedoPath, ec);
 
     if (!fs::exists(fs::u8path(cfg.scriptPath))) {
         r.error = "Python script not found: " + cfg.scriptPath;
@@ -127,6 +131,8 @@ DepthJobResult DepthEstimator::runJob(DepthEstimatorConfig cfg, std::string imag
     r.ok = true;
     r.rgbPath = rgbPath.u8string();
     r.depthPath = depthPath.u8string();
+    if (fs::exists(maskPath)) r.maskPath = maskPath.u8string();
+    if (fs::exists(albedoPath)) r.albedoPath = albedoPath.u8string();
     return r;
 }
 

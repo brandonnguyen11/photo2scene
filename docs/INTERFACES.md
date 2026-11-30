@@ -32,6 +32,8 @@ All files are written to `--output-dir` with the prefix `<name>`.
 | `<name>_rgb.png` | 8-bit BGR→RGB PNG | The preprocessed photo: EXIF orientation applied, longest side ≤ 2048. **The app uses this as the texture** so it is pixel-aligned with the depth. |
 | `<name>_depth16.png` | 16-bit single-channel PNG, same width/height as `_rgb.png` | Normalized relative **inverse** depth. `65535` = nearest, `0` = farthest. Row 0 = top of the image. |
 | `<name>_depth_vis.png` | 8-bit color PNG | Preview only (inferno colormap). Not read by the app. |
+| `<name>_mask.png` | 8-bit single channel, same size | Subject matte, 255 = subject (optional; the app works without it). |
+| `<name>_albedo.png` | 8-bit RGB, same size | Shading-free albedo from intrinsic decomposition (optional). Used for relighting when *Relight shading-free albedo* is on. |
 | `<name>_meta.json` | JSON | `model`, `device`, `width`, `height`, `model_load_ms`, `inference_ms`, `total_ms`, `raw_min`, `raw_max`, `convention`, `outputs`. Used for experiment timing tables. |
 
 Normalization uses the 0.5th–99.5th percentiles of the raw prediction, so a few outlier pixels

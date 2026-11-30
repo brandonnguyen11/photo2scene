@@ -36,6 +36,12 @@ struct ReconstructionSettings {
     float discontinuityThreshold = 0.06f;  // max relative depth spread inside a triangle
 
     float backgroundClip = 0.0f;    // drop samples with normalized depth below this
+
+    // Subject isolation + solidification (v3)
+    bool isolateSubject = true;     // use the subject matte (if available) to cut the mesh
+    float maskThreshold = 0.5f;
+    bool solidify = true;           // close the shell: inflated back surface + side walls
+    float thickness = 0.35f;        // back-surface depth as a fraction of the subject width
 };
 
 struct ReconstructionStats {
@@ -44,6 +50,8 @@ struct ReconstructionStats {
     size_t vertexCount = 0;
     size_t triangleCount = 0;
     size_t droppedTriangles = 0;
+    bool usedMask = false;
+    bool solid = false;
     double timeMs = 0.0;
 };
 
@@ -54,7 +62,14 @@ struct ReconstructionResult {
     ReconstructionStats stats;
 };
 
-ReconstructionResult reconstructMesh(const DepthImage& depth, const ReconstructionSettings& s);
+// `mask` (optional): subject matte in [0,1], any resolution with the same aspect.
+ReconstructionResult reconstructMesh(const DepthImage& depth, const ReconstructionSettings& s,
+                                     const DepthImage* mask = nullptr);
+
+// Per-pixel camera-space normals from the depth map (RGB = n * 0.5 + 0.5), computed at up to
+// `maxSide` pixels on the longest side. Used as a normal map for detailed relighting.
+ImageRGBA computeDepthNormalMap(const DepthImage& depth, const ReconstructionSettings& s,
+                                int maxSide = 1024);
 
 // --- Helpers exposed for unit tests ---------------------------------------
 float mapDepthToDistance(float normalized, const ReconstructionSettings& s);

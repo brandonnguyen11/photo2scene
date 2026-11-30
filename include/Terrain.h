@@ -15,6 +15,10 @@ struct TerrainDesc {
     int resolution = 192;       // grid verts per side
     float maxHeight = 8.0f;
     glm::vec3 baseColor{0.28f, 0.42f, 0.18f};
+    std::function<float(float, float)> heightFn;  // optional custom height field (x, z)
+    // optional splat data written into the vertex UVs: (forest floor 0..1, zone id)
+    // zone id: 0 meadow, 1 crop fields, 2 mown formal lawn
+    std::function<glm::vec2(float, float)> splatFn;
 };
 
 class Terrain {

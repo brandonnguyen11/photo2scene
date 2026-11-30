@@ -73,7 +73,9 @@ add_library(p2s_core STATIC
   src/MeshData.cpp
   src/Reconstruction.cpp
   src/Sky.cpp
-  src/Terrain.cpp)
+  src/Terrain.cpp
+  src/BatchBuilder.cpp
+  src/ArchKit.cpp)
 target_include_directories(p2s_core PUBLIC include)
 target_link_libraries(p2s_core PUBLIC glm::glm stb nlohmann_json)
 
@@ -92,7 +94,12 @@ add_executable(Photo2Scene
   src/Scene.cpp
   src/Texture.cpp
   src/DepthEstimator.cpp
-  src/World.cpp)
+  src/World.cpp
+  src/StaticBatch.cpp
+  src/ModernRenderer.cpp
+  src/Versailles.cpp
+  src/InstancedForest.cpp
+  src/PhotoMode.cpp)
 target_link_libraries(Photo2Scene PRIVATE p2s_core glad glfw imgui_lib OpenGL::GL Threads::Threads nlohmann_json)
 target_compile_definitions(Photo2Scene PRIVATE P2S_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 

@@ -17,7 +17,11 @@ glm::vec3 Camera::position() const {
 
 glm::vec3 Camera::forward() const { return glm::normalize(target - position()); }
 
-glm::mat4 Camera::view() const { return glm::lookAt(position(), target, glm::vec3(0, 1, 0)); }
+glm::mat4 Camera::view() const {
+    const glm::mat4 v = glm::lookAt(position(), target, glm::vec3(0, 1, 0));
+    if (roll == 0.0f) return v;
+    return glm::rotate(glm::mat4(1.0f), roll, glm::vec3(0, 0, 1)) * v;
+}
 
 glm::mat4 Camera::projection(float aspect) const {
     return glm::perspective(glm::radians(fovYDeg), std::max(aspect, 1e-4f), nearPlane, farPlane);

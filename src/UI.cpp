@@ -71,6 +71,8 @@ void App::drawControlPanel() {
 
     if (ImGui::CollapsingHeader("0. Immersive World", ImGuiTreeNodeFlags_DefaultOpen))
         drawWorldSection();
+    if (ImGui::CollapsingHeader("Graphics (Renderer v3)", ImGuiTreeNodeFlags_DefaultOpen))
+        drawGraphicsSection();
     if (ImGui::CollapsingHeader("1. Image")) drawImageSection();
     if (ImGui::CollapsingHeader("2. Reconstruction")) drawReconstructionSection();
     if (ImGui::CollapsingHeader("3. Camera")) drawCameraSection();
@@ -80,7 +82,7 @@ void App::drawControlPanel() {
 
     ImGui::Separator();
     if (ImGui::Button("Reset everything to defaults")) resetAll();
-    ImGui::TextDisabled("H hide UI | R reset camera | L lighting | P screenshot");
+    ImGui::TextDisabled("H hide UI | R reset camera | L lighting | P screenshot | F drone camera");
     ImGui::End();
 }
 
@@ -191,6 +193,26 @@ void App::drawReconstructionSection() {
     helpMarker("Removes everything farther than this normalized depth (0 = keep all). "
                "Useful to isolate a portrait subject.");
 
+    ImGui::SeparatorText("Subject & solid body (v3)");
+    ImGui::BeginDisabled(photoMask_.empty());
+    if (ImGui::Checkbox("Isolate subject (matte)", &recon_.isolateSubject)) commit = true;
+    helpMarker("Cuts the mesh to the subject using the matte from ai/depth_estimation.py "
+               "(GrabCut seeded by depth saliency), so only the object is placed in the world.");
+    if (ImGui::Checkbox("Solidify (closed volume)", &recon_.solidify)) commit = true;
+    helpMarker("Inflates a back surface along the camera rays using the silhouette's distance "
+               "transform and stitches side walls: proper shadows, no paper-thin look when orbiting.");
+    ImGui::SliderFloat("Thickness", &recon_.thickness, 0.02f, 1.0f, "%.2f");
+    onRelease();
+    ImGui::EndDisabled();
+    if (photoMask_.empty()) ImGui::TextDisabled("(no matte yet: run depth estimation on a photo)");
+    ImGui::BeginDisabled(photoAlbedo_.empty());
+    if (ImGui::Checkbox("Relight shading-free albedo", &useDelit_)) commit = true;
+    helpMarker("Uses the intrinsic-decomposition albedo (baked shadows/highlights divided out) so "
+               "the virtual sun and lamps, not the original photo lighting, shade the subject.");
+    ImGui::EndDisabled();
+    ImGui::SliderFloat("Height in world", &photoHeightM_, 0.2f, 8.0f, "%.2f m");
+    if (ImGui::IsItemDeactivatedAfterEdit()) commit = true;
+
     if (ImGui::Button("Rebuild mesh")) commit = true;
     if (commit) rebuildRequested_ = true;
 
@@ -198,6 +220,7 @@ void App::drawReconstructionSection() {
     ImGui::Text("Grid %d x %d | %zu vertices | %zu triangles", s.gridCols, s.gridRows,
                 s.vertexCount, s.triangleCount);
     ImGui::Text("Dropped %zu triangles | built in %.1f ms", s.droppedTriangles, s.timeMs);
+    ImGui::Text("Matte: %s | Solid: %s", s.usedMask ? "yes" : "no", s.solid ? "yes" : "no");
 }
 
 void App::drawCameraSection() {
@@ -279,17 +302,19 @@ void App::drawWorldSection() {
     helpMarker("v2 worlds with analytic sky, terrain, grass and water. Turn off for the v1 "
                "photo-depth demo scene.");
 
-    static const char* kWorlds[] = {"royal_garden", "beach", "forest"};
-    static const char* kNames[] = {"Royal Garden", "Beach", "Forest"};
+    static const char* kWorlds[] = {"versailles", "royal_garden", "beach", "forest"};
+    static const char* kNames[] = {"Versailles (high-poly)", "Royal Garden (v2)", "Beach", "Forest"};
     int idx = 0;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
         if (currentWorldId_ == kWorlds[i]) idx = i;
-    if (ImGui::Combo("World", &idx, kNames, 3)) loadWorld(kWorlds[idx]);
+    if (ImGui::Combo("World", &idx, kNames, 4)) loadWorld(kWorlds[idx]);
 
     SkySettings& sky = world_.sky().settings;
     ImGui::SeparatorText("Sky & sun");
     ImGui::SliderFloat("Time of day", &sky.timeOfDayHours, 0.0f, 24.0f, "%.2f h");
     ImGui::SliderFloat("Latitude", &sky.latitudeDeg, -60.0f, 60.0f, "%.1f deg");
+    ImGui::SliderFloat("Day of year", &sky.dayOfYear, 1.0f, 365.0f, "%.0f");
+    ImGui::SliderFloat("Compass (sun azimuth)", &sky.northYawDeg, 0.0f, 360.0f, "%.0f deg");
     ImGui::SliderFloat("Turbidity", &sky.turbidity, 1.8f, 8.0f, "%.2f");
     ImGui::SliderFloat("Cloud cover", &sky.cloudCover, 0.0f, 1.0f);
     ImGui::SliderFloat("Fog density", &sky.fogDensity, 0.0f, 0.06f, "%.4f");
@@ -418,4 +443,115 @@ void App::drawPreviewPanel() {
     if (depthPreview_.valid()) preview("Depth map, bright = near", depthPreview_);
     else ImGui::TextDisabled(depthEstimator_.busy() ? "Depth map: estimating..." : "No depth map yet");
     ImGui::End();
+}
+
+void App::drawGraphicsSection() {
+    GraphicsSettings& g = renderer_.modern.settings;
+    const FrameStats& st = renderer_.modern.stats;
+    const ImGuiIO& io = ImGui::GetIO();
+    ImGui::Text("%.0f FPS | GPU %.2f ms | %dx%d", io.Framerate, renderer_.gpuFrameMs(), st.renderW, st.renderH);
+    ImGui::Text("World %.2fM tris | drawn %.2fM | shadow %.2fM | %d lights",
+                world_.triangleCount() / 1e6, st.trianglesMain / 1e6, st.trianglesShadow / 1e6, st.pointLights);
+
+    if (ImGui::Button("Drone camera + polaroid mode  (F)", ImVec2(-1, 0))) togglePhotoMode();
+    helpMarker("Fly a camera drone through the scene. Stop moving and it stabilizes and autofocuses "
+               "(depth of field); click to shoot, then watch the instant print eject and develop.");
+    int pipe = renderer_.settings.modern ? 0 : 1;
+    if (ImGui::Combo("Pipeline", &pipe, "Modern: HDR deferred PBR\0Classic: forward Blinn-Phong\0")) {
+        renderer_.settings.modern = pipe == 0;
+        renderer_.modern.resetHistory();
+    }
+    helpMarker("Compare lighting models live. Classic is the original v1/v2 renderer (LDR, Phong, "
+               "single shadow map). Modern is the physically based pipeline.");
+    if (!renderer_.settings.modern) return;
+
+    int preset = g.preset;
+    if (ImGui::Combo("Quality", &preset, "Low (battery)\0Medium\0High\0Ultra\0")) {
+        renderer_.modern.applyPreset(preset);
+        renderer_.modern.resetHistory();
+    }
+    helpMarker("Presets trade render resolution, shadow resolution, AO/volumetric sample counts and "
+               "grass distance. Low is gentle on laptops; VSync caps the frame rate.");
+    ImGui::SliderFloat("Render scale", &g.renderScale, 0.4f, 1.0f, "%.2f");
+    helpMarker("Internal resolution relative to the window (Retina windows are already 2x). TAA and "
+               "contrast-adaptive sharpening reconstruct detail on upscale.");
+
+    if (ImGui::TreeNode("Debug view")) {
+        ImGui::Combo("Buffer", &g.debugView,
+                     "Final image\0Albedo\0Normals\0Roughness / metallic\0Ambient occlusion\0Sun shadow\0"
+                     "Shadow cascades\0Emissive\0Volumetric scattering\0Bloom\0GTAO (raw)\0");
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("Sun & shadows")) {
+        ImGui::SliderFloat("Sun intensity", &g.sunScale, 0.0f, 3.0f);
+        ImGui::Checkbox("Cascaded shadow maps", &g.shadows);
+        ImGui::SliderInt("Cascades", &g.cascades, 1, 4);
+        int res = g.shadowRes == 1024 ? 0 : g.shadowRes == 2048 ? 1 : g.shadowRes == 3072 ? 2 : 3;
+        if (ImGui::Combo("Resolution", &res, "1024\0" "2048\0" "3072\0" "4096\0"))
+            g.shadowRes = res == 0 ? 1024 : res == 1 ? 2048 : res == 2 ? 3072 : 4096;
+        ImGui::SliderFloat("Shadow distance", &g.shadowDistance, 40.0f, 500.0f, "%.0f m");
+        ImGui::SliderFloat("Split lambda", &g.cascadeLambda, 0.0f, 1.0f);
+        helpMarker("Practical split scheme: 0 = uniform, 1 = logarithmic.");
+        ImGui::Checkbox("PCSS soft shadows", &g.pcss);
+        ImGui::SameLine();
+        ImGui::Checkbox("Contact shadows", &g.contactShadows);
+        ImGui::SliderFloat("Sun softness", &g.sunSoftness, 0.2f, 4.0f);
+        ImGui::Checkbox("Cloud shadows", &g.cloudShadows);
+        ImGui::SameLine();
+        ImGui::Checkbox("Grass shadows", &g.grassShadows);
+        ImGui::Checkbox("Throttle far cascades", &g.shadowThrottle);
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("Ambient & global illumination")) {
+        ImGui::Checkbox("Image-based lighting (sky probe)", &g.ibl);
+        ImGui::SliderFloat("IBL intensity", &g.iblIntensity, 0.0f, 3.0f);
+        ImGui::Checkbox("GTAO ambient occlusion", &g.ao);
+        ImGui::SliderFloat("AO radius", &g.aoRadius, 0.2f, 4.0f, "%.2f m");
+        ImGui::SliderInt("AO slices", &g.aoSlices, 1, 4);
+        ImGui::SliderInt("AO steps", &g.aoSteps, 2, 12);
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("Atmosphere & volumetrics")) {
+        ImGui::Checkbox("Volumetric light (god rays)", &g.volumetrics);
+        ImGui::SliderFloat("Fog density", &g.fogDensity, 0.0f, 0.02f, "%.4f");
+        ImGui::SliderFloat("Fog height", &g.fogHeight, 2.0f, 80.0f, "%.0f m");
+        ImGui::SliderFloat("Anisotropy (g)", &g.anisotropy, -0.5f, 0.95f);
+        helpMarker("Henyey-Greenstein phase: higher values scatter more light forward, toward the sun.");
+        ImGui::SliderFloat("Scattering intensity", &g.volIntensity, 0.0f, 4.0f);
+        ImGui::SliderInt("March steps", &g.volSteps, 8, 64);
+        ImGui::SliderFloat("March distance", &g.volDistance, 50.0f, 600.0f, "%.0f m");
+        if (ImGui::Button("Rebuild sky probes")) renderer_.modern.invalidateProbes();
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("Surfaces & effects")) {
+        ImGui::Checkbox("Screen-space reflections (water)", &g.ssr);
+        ImGui::Checkbox("Point lights (lanterns)", &g.pointLights);
+        ImGui::Checkbox("Fountain particles", &g.particles);
+        ImGui::SliderFloat("Grass & tree LOD distance", &g.grassDistanceScale, 0.2f, 2.0f);
+        ImGui::SliderFloat("Photo roughness", &renderer_.modern.photoRoughness, 0.05f, 1.0f);
+        ImGui::TreePop();
+    }
+    if (ImGui::TreeNode("Camera & post")) {
+        ImGui::Checkbox("TAA", &g.taa);
+        ImGui::SameLine();
+        ImGui::SliderFloat("History", &g.taaFeedback, 0.7f, 0.98f);
+        ImGui::SliderFloat("Sharpen (CAS)", &g.sharpen, 0.0f, 1.0f);
+        ImGui::Checkbox("Auto exposure", &g.autoExposure);
+        ImGui::SliderFloat("Exposure comp.", &g.exposureComp, -4.0f, 4.0f, "%.1f EV");
+        ImGui::Combo("Tonemapper", &g.tonemapper, "AgX (punchy)\0ACES (fitted)\0Khronos PBR Neutral\0Reinhard\0");
+        ImGui::Checkbox("Bloom", &g.bloom);
+        ImGui::SameLine();
+        ImGui::SliderFloat("##bloom", &g.bloomIntensity, 0.0f, 0.3f, "bloom %.3f");
+        ImGui::SliderFloat("Contrast", &g.contrast, 0.6f, 1.6f);
+        ImGui::SliderFloat("Saturation", &g.saturation, 0.0f, 2.0f);
+        ImGui::SliderFloat("Temperature", &g.temperature, -1.0f, 1.0f);
+        ImGui::SliderFloat("Tint", &g.tint, -1.0f, 1.0f);
+        ImGui::SliderFloat("Vignette", &g.vignette, 0.0f, 1.0f);
+        ImGui::SliderFloat("Film grain", &g.grain, 0.0f, 0.1f);
+        ImGui::SliderFloat("Chromatic aberration", &g.chromatic, 0.0f, 1.0f);
+        ImGui::Checkbox("Depth of field", &g.dof);
+        ImGui::SliderFloat("Focus distance", &g.focusDistance, 0.5f, 500.0f, "%.1f m", ImGuiSliderFlags_Logarithmic);
+        ImGui::SliderFloat("Aperture", &g.fStop, 1.4f, 16.0f, "f/%.1f", ImGuiSliderFlags_Logarithmic);
+        ImGui::TreePop();
+    }
 }

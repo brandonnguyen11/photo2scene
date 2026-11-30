@@ -3,6 +3,7 @@
 
 #include "Camera.h"
 #include "Lighting.h"
+#include "ModernRenderer.h"
 #include "Scene.h"
 #include "Shader.h"
 #include "Sky.h"
@@ -19,6 +20,7 @@ struct RenderSettings {
     bool wireframe = false;
     bool showLightGizmos = false;
     bool showPhotoMesh = true;
+    bool modern = true;  // Renderer v3 (HDR deferred PBR) vs. classic forward Blinn-Phong
 };
 
 struct RenderTarget {
@@ -53,7 +55,9 @@ public:
 
     // Immersive world path (v2). photoScene is optional (A-7 fallback mesh).
     void renderWorld(const World& world, const Scene* photoScene, const Camera& camera,
-                     LightingSystem& lighting, float timeSeconds, const RenderTarget& target);
+                     LightingSystem& lighting, float timeSeconds, const RenderTarget& target,
+                     float dt = 1.0f / 60.0f);
+    ModernRenderer modern;
 
     // Legacy v1-only path.
     void render(const Scene& scene, const Camera& camera, LightingSystem& lighting,
@@ -76,6 +80,8 @@ private:
     Shader unlitShader_;
     Shader grassShader_;
     Shader waterShader_;
+    void renderWorldClassic(const World& world, const Scene* photoScene, const Camera& camera,
+                            LightingSystem& lighting, float timeSeconds, const RenderTarget& target);
     GLuint emptyVao_ = 0;
     GLuint whiteTex_ = 0;
     GpuTimer gpuTimer_;

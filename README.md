@@ -1,8 +1,20 @@
 # Photo2Scene
 
 Interactive single-image 3D reconstruction and relighting. Load a photo, estimate its depth with
-Depth Anything V2, turn the depth into a textured mesh, and explore it under your own lights in a
-custom OpenGL renderer.
+Depth Anything V2, cut out the subject, turn it into a solid textured mesh, and place it in a
+high-poly procedural Versailles rendered by a physically based HDR deferred renderer.
+
+**New in v3**: see [docs/RENDERER.md](docs/RENDERER.md) for every technique and where it lives.
+- HDR deferred PBR (GGX), image-based lighting from a physically scattered sky, GTAO
+- Cascaded PCSS shadows, contact and cloud shadows, volumetric god rays, aerial perspective
+- SSR + refraction water, instanced lantern lights, GPU fountain particles
+- TAA, auto exposure, bloom, AgX/ACES tonemapping, color grading, quality presets
+- Procedural architecture kit (lathe, sweep) and a ~5M-triangle Versailles with day/night
+- Subject matting, intrinsic albedo (delighting), solidified meshes, depth-derived normal maps
+- **Drone camera + instant film (F)**: fly freely; stop to stabilize + autofocus (thin-lens depth
+  of field); click to shoot; the print ejects and develops (drag to shake it); caption, save to
+  `outputs/polaroids/`, or pin it to the gallery
+- Countryside: ~20k instanced trees with LOD, crop fields, rolling hills, the town of Versailles
 
 ```
 photo ─▶ Python (Depth Anything V2) ─▶ 16-bit depth PNG ─▶ C++ mesh builder ─▶ OpenGL + GLSL lighting
@@ -105,6 +117,14 @@ To use a different interpreter, set the `P2S_PYTHON` environment variable or cha
 | L | Toggle lighting |
 | H | Hide/show UI (clean demo view) |
 | P | Screenshot (scene only) → `outputs/` |
+| F | Drone camera / polaroid mode (Esc or F to leave) |
+
+**Drone camera**: WASD fly · E/Space up · Q/C down · Shift boost · Alt slow · drag to look ·
+scroll to zoom · `[` `]` aperture · click or Enter to shoot.
+
+**Graphics panel** (open by default): Pipeline (Modern vs Classic, for live comparison of
+lighting models), Quality preset, render scale, debug buffers, and every effect's parameters.
+Under **0. Immersive World**, *Time of day* drives sun, sky, moon, stars and the lanterns.
 | Esc | Quit |
 
 Files with "depth" in the name that you drop are loaded as depth maps instead of photos.
@@ -120,6 +140,10 @@ Files with "depth" in the name that you drop are loaded as depth maps instead of
 ```
 Photo2Scene [--image photo.jpg] [--depth depth.png] [--dummy] [--size WxH]
             [--screenshot out.png] [--yaw deg] [--pitch deg] [--export]
+            [--world versailles|royal_garden|beach|forest] [--time H] [--preset 0-3]
+            [--classic] [--debug N] [--cam tx,ty,tz,yawDeg,pitchDeg,dist] [--frames N]
+            [--photo D]   (drone mode for scripted shots: D<0 HUD only, 0..1 print development,
+                           1 also saves the print)
 ```
 
 `--screenshot` renders, saves and exits after any depth job finishes. With `--export` it also writes

@@ -8,6 +8,7 @@
 #include "DepthEstimator.h"
 #include "Image.h"
 #include "Lighting.h"
+#include "PhotoMode.h"
 #include "Reconstruction.h"
 #include "Renderer.h"
 #include "Scene.h"
@@ -42,6 +43,14 @@ struct AppOptions {
     float yawDeg = 0.0f;         // initial camera orbit (for --screenshot comparisons)
     float pitchDeg = 0.0f;
     bool exportOriginalView = false;  // with --screenshot: also export PSNR/SSIM renders
+    float timeOfDay = -1.0f;          // --time H
+    int debugView = 0;                // --debug N
+    int preset = -1;                  // --preset 0..3
+    bool classic = false;             // --classic
+    bool hasCam = false;              // --cam tx,ty,tz,yawDeg,pitchDeg,dist
+    float cam[6] = {0, 0, 0, 0, 0, 10};
+    int warmupFrames = 8;
+    float photoDemo = -2.0f;          // --photo D: enter drone mode (D<0 HUD only; 0..1 print development)
 };
 
 class App {
@@ -81,6 +90,7 @@ private:
     void drawEnvironmentSection();
     void drawWorldSection();
     void drawPerformanceSection();
+    void drawGraphicsSection();
 
     // ---- Tools (experiments) ----
     void saveScreenshot(int fbWidth, int fbHeight, const std::string& path);
@@ -99,8 +109,10 @@ private:
     Renderer renderer_;
     LightingSystem lighting_;
     DepthEstimator depthEstimator_;
+    PhotoMode photoMode_;
+    void togglePhotoMode();
     bool immersiveMode_ = true;
-    std::string currentWorldId_ = "royal_garden";
+    std::string currentWorldId_ = "versailles";
     bool showPhotoInWorld_ = true;  // drop/load should appear in the world
     float photoHeightM_ = 1.70f;
 
@@ -111,12 +123,18 @@ private:
     std::string depthPathInput_;
     ImageRGBA photo_;     // texture source (Python-preprocessed when available)
     DepthImage depth_;
+    DepthImage photoMask_;     // subject matte (empty if unavailable)
+    ImageRGBA photoAlbedo_;    // intrinsic albedo (empty if unavailable)
+    bool useDelit_ = true;     // relight the shading-free albedo instead of the raw photo
+    GLuint activePhotoTexture() const;
     bool autoEstimate_ = true;
 
     // GPU textures
     Texture2D photoTexture_;
     Texture2D originalPreview_;
     Texture2D depthPreview_;
+    Texture2D photoAlbedoTex_;
+    Texture2D photoNormalTex_;
 
     // Reconstruction
     ReconstructionSettings recon_;
