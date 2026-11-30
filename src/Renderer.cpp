@@ -48,7 +48,7 @@ bool Renderer::init(const std::string& shaderDir, std::string* error) {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glBindTexture(GL_TEXTURE_2D, 0);
     gpuTimer_.init();
-    return true;
+    return modern.init(shaderDir, error);
 }
 
 bool Renderer::loadShaders(std::string* error) {
@@ -64,10 +64,12 @@ bool Renderer::loadShaders(std::string* error) {
 
 bool Renderer::reloadShaders(std::string* error) {
     return sceneShader_.reload(error) && shadowShader_.reload(error) && skyShader_.reload(error) &&
-           unlitShader_.reload(error) && grassShader_.reload(error) && waterShader_.reload(error);
+           unlitShader_.reload(error) && grassShader_.reload(error) && waterShader_.reload(error) &&
+           modern.reloadShaders(error);
 }
 
 void Renderer::shutdown() {
+    modern.shutdown();
     if (emptyVao_) glDeleteVertexArrays(1, &emptyVao_);
     if (whiteTex_) glDeleteTextures(1, &whiteTex_);
     emptyVao_ = 0;
@@ -118,9 +120,23 @@ void Renderer::drawSceneObject(const Shader& shader, const glm::mat4& model,
 }
 
 void Renderer::renderWorld(const World& world, const Scene* photoScene, const Camera& camera,
-                           LightingSystem& lighting, float timeSeconds,
-                           const RenderTarget& target) {
+                           LightingSystem& lighting, float timeSeconds, const RenderTarget& target,
+                           float dt) {
+    if (!settings.modern) {
+        renderWorldClassic(world, photoScene, camera, lighting, timeSeconds, target);
+        return;
+    }
     if (target.measureGpuTime) gpuTimer_.begin();
+    modern.render(world, photoScene, settings.showPhotoMesh, camera, lighting, timeSeconds, dt,
+                  target.framebuffer, target.width, target.height);
+    if (target.measureGpuTime) gpuTimer_.end();
+}
+
+void Renderer::renderWorldClassic(const World& world, const Scene* photoScene, const Camera& camera,
+                                  LightingSystem& lighting, float timeSeconds,
+                                  const RenderTarget& target) {
+    if (target.measureGpuTime) gpuTimer_.begin();
+    glVertexAttrib4f(3, 1.0f, 1.0f, 1.0f, 0.0f);
 
     SkyState sky = world.sky().evaluate();
     // Drive the directional light from the analytic sun.
@@ -158,11 +174,8 @@ void Renderer::renderWorld(const World& world, const Scene* photoScene, const Ca
             shadowShader_.setMat4("uLightSpace", lightSpace);
             shadowShader_.setMat4("uModel", glm::mat4(1.0f));
             if (world.terrainMesh().valid()) world.terrainMesh().draw();
-            for (const WorldObject& obj : world.objects()) {
-                if (!obj.visible || !obj.castsShadow || !obj.mesh.valid()) continue;
-                shadowShader_.setMat4("uModel", obj.model);
-                obj.mesh.draw();
-            }
+            shadowShader_.setMat4("uModel", glm::mat4(1.0f));
+            world.staticBatch().draw(Frustum::fromMatrix(lightSpace), true);
             if (settings.showPhotoMesh && photoScene && photoScene->hasReconstruction()) {
                 shadowShader_.setMat4("uModel", photoScene->photo().model);
                 photoScene->photo().mesh.draw();
@@ -219,13 +232,15 @@ void Renderer::renderWorld(const World& world, const Scene* photoScene, const Ca
     drawSceneObject(sceneShader_, glm::mat4(1.0f), world.backdropColor(), 0, false,
                     world.backdropMesh(), static_cast<int>(WorldMaterial::Plain));
 
-    // Props
+    // Props (static batch: color + material come from the vertices)
     glDisable(GL_CULL_FACE);
-    for (const WorldObject& obj : world.objects()) {
-        if (!obj.visible) continue;
-        drawSceneObject(sceneShader_, obj.model, obj.baseColor, 0, false, obj.mesh,
-                        static_cast<int>(obj.material));
-    }
+    sceneShader_.setBool("uUseVertexColor", true);
+    sceneShader_.setMat4("uModel", glm::mat4(1.0f));
+    sceneShader_.setMat3("uNormalMatrix", glm::mat3(1.0f));
+    sceneShader_.setBool("uUseTexture", false);
+    sceneShader_.setBool("uChecker", false);
+    world.staticBatch().draw(Frustum::fromMatrix(proj * view), false);
+    sceneShader_.setBool("uUseVertexColor", false);
 
     // Photo mesh (optional)
     if (settings.showPhotoMesh && photoScene && photoScene->hasReconstruction()) {
@@ -264,33 +279,29 @@ void Renderer::renderWorld(const World& world, const Scene* photoScene, const Ca
         glEnable(GL_BLEND);
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         waterShader_.use();
-        const glm::mat4 waterModel =
-            glm::translate(glm::mat4(1.0f),
-                           glm::vec3(world.desc().waterCenter.x, world.desc().waterLevel,
-                                     world.desc().waterCenter.z));
-        waterShader_.setMat4("uModel", waterModel);
         waterShader_.setMat4("uView", view);
         waterShader_.setMat4("uProj", proj);
         waterShader_.setFloat("uTime", timeSeconds);
-        waterShader_.setFloat("uWaveScale", world.desc().waterWaveScale);
-        waterShader_.setFloat("uClipRadius",
-                              world.desc().waterCircular ? world.desc().waterRadius : 0.0f);
-        waterShader_.setFloat("uShoreZ", world.desc().waterShoreZ);
-        waterShader_.setVec3("uWaterCenter", world.desc().waterCenter);
         waterShader_.setVec3("uCameraPos", eye);
         waterShader_.setVec3("uSunDir", ls.sun.direction());
         waterShader_.setVec3("uSunColor", srgbToLinear(ls.sun.color) * ls.sun.intensity);
-        waterShader_.setVec3("uDeepColor", world.waterDeepColor());
-        waterShader_.setVec3("uShallowColor", world.waterShallowColor());
         waterShader_.setVec3("uHorizonColor", sky.horizonColor);
         waterShader_.setVec3("uZenithColor", sky.zenithColor);
         waterShader_.setFloat("uFogDensity", fogDensity);
         waterShader_.setVec3("uFogColor", fogColor);
         glDisable(GL_CULL_FACE);
-        // Prefer water over terrain when they meet at the shore / basin rim.
         glEnable(GL_POLYGON_OFFSET_FILL);
         glPolygonOffset(-1.0f, -1.0f);
-        world.waterMesh().draw();
+        for (const WaterBody& w : world.waters()) {
+            waterShader_.setMat4("uModel", w.model);
+            waterShader_.setFloat("uWaveScale", w.waveScale);
+            waterShader_.setFloat("uClipRadius", w.clipRadius);
+            waterShader_.setFloat("uShoreZ", w.shoreZ);
+            waterShader_.setVec3("uWaterCenter", glm::vec3(w.model[3]));
+            waterShader_.setVec3("uDeepColor", w.deepColor);
+            waterShader_.setVec3("uShallowColor", w.shallowColor);
+            w.mesh.draw();
+        }
         glDisable(GL_POLYGON_OFFSET_FILL);
         glDisable(GL_BLEND);
     }

@@ -115,7 +115,7 @@ bool App::init(const AppOptions& options) {
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 1);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
     glfwWindowHint(GLFW_OPENGL_FORWARD_COMPAT, GLFW_TRUE);  // required on macOS
-    glfwWindowHint(GLFW_SAMPLES, 4);
+    // No MSAA on the default framebuffer: the modern pipeline renders off-screen with TAA.
 
     window_ = glfwCreateWindow(options.width, options.height, "Photo2Scene", nullptr, nullptr);
     if (!window_) {
@@ -158,6 +158,10 @@ bool App::init(const AppOptions& options) {
         std::fprintf(stderr, "Renderer init failed:\n%s\n", error.c_str());
         return false;
     }
+    if (!photoMode_.init(paths_.shaders.u8string(), paths_.outputDir / "polaroids", &error)) {
+        std::fprintf(stderr, "Photo mode init failed:\n%s\n", error.c_str());
+        return false;
+    }
     scene_.init();
     lighting_.resetDefaults();
     // Immersive worlds use the analytic sun; keep fill lights off by default.
@@ -175,6 +179,19 @@ bool App::init(const AppOptions& options) {
         loadDemoScene();
     }
     if (!options.screenshotPath.empty()) showUI_ = false;
+    if (options.timeOfDay >= 0.0f) world_.sky().settings.timeOfDayHours = options.timeOfDay;
+    if (options.preset >= 0) renderer_.modern.applyPreset(options.preset);
+    renderer_.modern.settings.debugView = options.debugView;
+    renderer_.settings.modern = !options.classic;
+    if (options.photoDemo > -1.5f) {
+        togglePhotoMode();
+        if (options.photoDemo >= 0.0f) photoMode_.debugShoot(options.photoDemo);
+    }
+    if (options.hasCam) {
+        camera_.setHome({options.cam[0], options.cam[1], options.cam[2]}, options.cam[5],
+                        glm::radians(options.cam[3]), glm::radians(options.cam[4]), 55.0f);
+        camera_.reset();
+    }
 
     if (!options.imagePath.empty()) {
         if (!options.depthPath.empty()) autoEstimate_ = false;
@@ -186,8 +203,11 @@ bool App::init(const AppOptions& options) {
 
 void App::shutdown() {
     photoTexture_.destroy();
+    photoAlbedoTex_.destroy();
+    photoNormalTex_.destroy();
     originalPreview_.destroy();
     depthPreview_.destroy();
+    photoMode_.shutdown();
     world_.shutdown();
     scene_.shutdown();
     renderer_.shutdown();
@@ -226,7 +246,15 @@ void App::run() {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
         handleInput(dt);
-        if (showUI_) drawUI();
+        if (photoMode_.active()) {
+            photoMode_.update(dt, static_cast<float>(now), camera_, world_.terrain(), renderer_.modern.settings,
+                              renderer_.modern.focusProbeDistance);
+            photoMode_.drawOverlay(static_cast<float>(now));
+            const std::string st = photoMode_.takeStatus();
+            if (!st.empty()) setStatus(StatusLevel::Info, st);
+        } else if (showUI_) {
+            drawUI();
+        }
         if (rebuildRequested_) {
             rebuildRequested_ = false;
             rebuildMesh();
@@ -239,10 +267,12 @@ void App::run() {
         renderer_.settings.showPhotoMesh = showPhotoInWorld_;
         if (immersiveMode_) {
             renderer_.renderWorld(world_, &scene_, camera_, lighting_, static_cast<float>(now),
-                                  target);
+                                  target, dt);
         } else {
             renderer_.render(scene_, camera_, lighting_, target);
         }
+
+        photoMode_.afterSceneRender(fbW, fbH, static_cast<float>(now));
 
         if (screenshotRequested_) {  // scene only, without UI
             screenshotRequested_ = false;
@@ -260,8 +290,13 @@ void App::run() {
                 camera_.yaw = glm::radians(options_.yawDeg);
                 camera_.pitch = glm::radians(options_.pitchDeg);
             }
-            if (++smokeFrames == 8) {
+            if (++smokeFrames == options_.warmupFrames) {
                 saveScreenshot(fbW, fbH, options_.screenshotPath);
+                const FrameStats& st = renderer_.modern.stats;
+                std::printf("[perf] gpu %.2f ms | cpu %.2f ms | render %dx%d | tris main %zu shadow %zu | "
+                            "world %zu tris | lights %d\n",
+                            renderer_.gpuFrameMs(), cpuFrameMs_, st.renderW, st.renderH, st.trianglesMain,
+                            st.trianglesShadow, world_.triangleCount(), st.pointLights);
                 if (options_.exportOriginalView) exportOriginalViewRenders();
                 glfwSetWindowShouldClose(window_, GLFW_TRUE);
             }
@@ -322,6 +357,12 @@ void App::frameWorldView() {
         dist = 22.0f;
         yaw = glm::radians(200.0f);  // look toward the ocean (−Z)
         pitch = glm::radians(4.0f);
+    } else if (currentWorldId_ == "versailles") {
+        // Latona parterre looking back up the staircase at the garden front.
+        target = {0.0f, 9.0f, 60.0f};
+        dist = 95.0f;
+        yaw = glm::radians(180.0f);
+        pitch = glm::radians(4.0f);
     } else if (currentWorldId_ == "forest") {
         target = {0.0f, 1.5f, 2.0f};
         dist = 20.0f;
@@ -333,10 +374,10 @@ void App::frameWorldView() {
         yaw = glm::radians(180.0f);
         pitch = glm::radians(7.0f);
     }
-    target.y = world_.terrain().heightAt(target.x, target.z) + 1.6f;
+    if (currentWorldId_ != "versailles") target.y = world_.terrain().heightAt(target.x, target.z) + 1.6f;
     camera_.setHome(target, dist, yaw, pitch, 55.0f);
-    camera_.farPlane = 600.0f;
-    camera_.nearPlane = 0.08f;
+    camera_.farPlane = currentWorldId_ == "versailles" ? 3000.0f : 1500.0f;
+    camera_.nearPlane = 0.1f;
     camera_.reset();
 }
 
@@ -364,6 +405,11 @@ bool App::loadImage(const std::string& path) {
     photo_ = std::move(img);
     photoTexture_.create(photo_);
     depth_ = DepthImage{};
+    photoMask_ = DepthImage{};
+    photoAlbedo_ = ImageRGBA{};
+    photoAlbedoTex_.destroy();
+    photoNormalTex_.destroy();
+    renderer_.modern.photoNormalTex = 0;
     depthPreview_.destroy();
     showFlatPlaceholder();
 
@@ -467,6 +513,18 @@ void App::pollDepthJob() {
     // (EXIF applied) and resolution as the depth map, so they line up exactly.
     photo_ = std::move(rgb);
     photoTexture_.create(photo_);
+    photoMask_ = DepthImage{};
+    photoAlbedo_ = ImageRGBA{};
+    photoAlbedoTex_.destroy();
+    if (!r.maskPath.empty()) {
+        std::string e2;
+        if (!ImageLoader::loadDepth(r.maskPath, photoMask_, &e2)) photoMask_ = DepthImage{};
+    }
+    if (!r.albedoPath.empty()) {
+        std::string e2;
+        if (ImageLoader::loadRGBA(r.albedoPath, photoAlbedo_, &e2)) photoAlbedoTex_.create(photoAlbedo_);
+        else photoAlbedo_ = ImageRGBA{};
+    }
     depthPathInput_ = r.depthPath;
     applyDepth(std::move(depth));
 
@@ -507,9 +565,11 @@ void App::applyDepth(DepthImage depth) {
         placePhotoInWorld();
         // Orbit the planted photo instead of jumping back to the v1 photo camera.
         const glm::vec3 focus = scene_.photo().model * glm::vec4(scene_.center(), 1.0f);
-        camera_.setHome(focus + glm::vec3(0.0f, photoHeightM_ * 0.5f, 0.0f), 6.0f,
-                        glm::radians(35.0f), glm::radians(12.0f), 50.0f);
-        camera_.farPlane = 500.0f;
+        // The photographed side faces the spot's yaw + 180: orbit from that side, a bit off-axis.
+        const float faceYaw = world_.photoSpots().empty() ? 0.0f : world_.photoSpots().front().facingYawDeg;
+        camera_.setHome(focus + glm::vec3(0.0f, photoHeightM_ * 0.45f, 0.0f), photoHeightM_ * 3.2f,
+                        glm::radians(faceYaw + 180.0f + 28.0f), glm::radians(8.0f), 50.0f);
+        camera_.farPlane = currentWorldId_ == "versailles" ? 3000.0f : 1500.0f;
         camera_.reset();
     } else {
         frameOriginalView();
@@ -519,14 +579,21 @@ void App::applyDepth(DepthImage depth) {
 
 void App::rebuildMesh() {
     if (depth_.empty()) return;
-    ReconstructionResult r = reconstructMesh(depth_, recon_);
+    ReconstructionResult r = reconstructMesh(depth_, recon_, photoMask_.empty() ? nullptr : &photoMask_);
     if (!r.ok) {
         setStatus(StatusLevel::Error, "Reconstruction failed: " + r.error);
         return;
     }
     reconStats_ = r.stats;
-    scene_.setReconstruction(r.mesh, photoTexture_.id());
+    scene_.setReconstruction(r.mesh, activePhotoTexture());
+    photoNormalTex_.create(computeDepthNormalMap(depth_, recon_), false);
+    renderer_.modern.photoNormalTex = photoNormalTex_.id();
     if (immersiveMode_) placePhotoInWorld();
+}
+
+GLuint App::activePhotoTexture() const {
+    if (useDelit_ && photoAlbedoTex_.valid() && immersiveMode_) return photoAlbedoTex_.id();
+    return photoTexture_.id();
 }
 
 void App::frameOriginalView() {
@@ -614,8 +681,27 @@ void App::onFileDrop(int count, const char** paths) {
 // ===========================================================================
 // Input
 // ===========================================================================
+void App::togglePhotoMode() {
+    if (photoMode_.active()) {
+        photoMode_.exit(camera_, renderer_.modern.settings);
+        setStatus(StatusLevel::Info, "Left drone photo mode.");
+    } else {
+        if (!renderer_.settings.modern) renderer_.settings.modern = true;  // needs the modern pipeline (DOF)
+        photoMode_.enter(camera_, renderer_.modern.settings);
+    }
+}
+
 void App::handleInput(float dt) {
     ImGuiIO& io = ImGui::GetIO();
+    bool escapeConsumed = false;
+    if (!io.WantTextInput) {
+        if (ImGui::IsKeyPressed(ImGuiKey_F, false)) togglePhotoMode();
+        if (photoMode_.active() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            togglePhotoMode();
+            escapeConsumed = true;
+        }
+    }
+    if (photoMode_.active()) return;  // the drone owns mouse + keyboard
     int winW = 0, winH = 0;
     glfwGetWindowSize(window_, &winW, &winH);
 
@@ -641,7 +727,8 @@ void App::handleInput(float dt) {
         if (ImGui::IsKeyPressed(ImGuiKey_L, false))
             lighting_.settings.lightingEnabled = !lighting_.settings.lightingEnabled;
         if (ImGui::IsKeyPressed(ImGuiKey_P, false)) screenshotRequested_ = true;
-        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) glfwSetWindowShouldClose(window_, GLFW_TRUE);
+        if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !photoMode_.active() && !escapeConsumed)
+            glfwSetWindowShouldClose(window_, GLFW_TRUE);
     }
 }
 

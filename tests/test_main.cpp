@@ -1,11 +1,17 @@
 // test_main.cpp — dependency-free unit tests for the non-GL core.
 // Run with:  ctest --test-dir build --output-on-failure   (or ./build/p2s_tests)
 
+#include "ArchKit.h"
+#include "BatchBuilder.h"
 #include "ImageLoader.h"
+
+#include <map>
 #include "MeshData.h"
 #include "Reconstruction.h"
 
 #include <cmath>
+#include <glm/gtc/matrix_transform.hpp>
+#include <tuple>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -191,6 +197,127 @@ static void testImageIO() {
     std::filesystem::remove(path);
 }
 
+// Every triangle's winding must agree with its vertex normals, and normals must point
+// away from the axis (lathe) / to the right of the path (sweep).
+static bool windingMatchesNormals(const MeshData& m) {
+    for (size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        const Vertex& a = m.vertices[m.indices[t]];
+        const Vertex& b = m.vertices[m.indices[t + 1]];
+        const Vertex& c = m.vertices[m.indices[t + 2]];
+        const glm::vec3 fn = glm::cross(b.position - a.position, c.position - a.position);
+        if (glm::length(fn) < 1e-9f) continue;
+        if (glm::dot(fn, a.normal + b.normal + c.normal) < 0.0f) return false;
+    }
+    return true;
+}
+
+static void testArchKit() {
+    std::printf("arch kit\n");
+    const MeshData col = arch::lathe({{1.0f, 0.0f}, {1.0f, 2.0f}}, 32, nullptr, true, true);
+    CHECK(!col.empty());
+    CHECK(windingMatchesNormals(col));
+    bool outward = true;
+    for (const Vertex& v : col.vertices) {
+        const glm::vec2 radial(v.position.x, v.position.z);
+        if (glm::length(radial) > 0.5f && v.position.y > 0.01f && v.position.y < 1.99f &&
+            glm::dot(radial, glm::vec2(v.normal.x, v.normal.z)) <= 0.0f)
+            outward = false;
+    }
+    CHECK(outward);
+    CHECK(near(col.boundsMax.y, 2.0f) && near(col.boundsMax.x, 1.0f, 1e-2f));
+
+    // Fluted lathe stays consistent after numeric normals.
+    const MeshData fl = arch::lathe({{1.0f, 0.0f}, {1.0f, 3.0f}}, 96,
+                                    [](float a, float, float r) { return r * (1.0f - 0.05f * std::cos(24.0f * a)); },
+                                    false, false);
+    CHECK(windingMatchesNormals(fl));
+
+    // Sweep of a closed rectangle path: rail-like profile normals point outward.
+    const MeshData sw = arch::sweep(arch::roundedRectProfile(0.4f, 0.5f, 0.1f),
+                                    {{0, 0, 0}, {4, 0, 0}, {4, 0, 4}}, {0, 1, 0}, false, true);
+    CHECK(!sw.empty());
+    CHECK(windingMatchesNormals(sw));
+
+    const MeshData ico = arch::icosphere(2);
+    CHECK(ico.vertices.size() == 162);
+    CHECK(ico.triangleCount() == 320);
+    CHECK(windingMatchesNormals(ico));
+}
+
+static void testBatchBuilder() {
+    std::printf("batch builder\n");
+    BatchBuilder b(10.0f);
+    const MeshData box = makeBoxMesh({-0.5f, 0, -0.5f}, {0.5f, 1, 0.5f});
+    b.add(box, glm::translate(glm::mat4(1.0f), glm::vec3(1, 0, 1)), {1, 0, 0}, 5, true);
+    b.add(box, glm::translate(glm::mat4(1.0f), glm::vec3(2, 0, 2)), {0, 1, 0}, 7, true);
+    b.add(box, glm::translate(glm::mat4(1.0f), glm::vec3(55, 0, 1)), {0, 0, 1}, 3, false);
+    const BatchData d = b.build();
+    CHECK(d.chunks.size() == 2);  // two cells (same-cell boxes merged)
+    CHECK(d.triangleCount() == 3 * box.triangleCount());
+    size_t sum = 0;
+    for (const BatchChunk& c : d.chunks) sum += c.indexCount;
+    CHECK(sum == d.indices.size());
+    bool matsOk = true;
+    for (const WorldVertex& v : d.vertices)
+        if (v.color[3] != 5 && v.color[3] != 7 && v.color[3] != 3) matsOk = false;
+    CHECK(matsOk);
+    // Mirroring transform keeps outward winding.
+    const MeshData mir = transformMesh(box, glm::scale(glm::mat4(1.0f), glm::vec3(-1, 1, 1)));
+    CHECK(windingMatchesNormals(mir));
+}
+
+static void testSolidify() {
+    std::printf("subject matte + solidify\n");
+    DepthImage depth = makeDepth(64, 64, 0.2f);
+    DepthImage mask = makeDepth(64, 64, 0.0f);
+    for (int y = 16; y < 48; ++y)
+        for (int x = 16; x < 48; ++x) {
+            depth.values[static_cast<size_t>(y) * 64 + x] = 0.8f;
+            mask.values[static_cast<size_t>(y) * 64 + x] = 1.0f;
+        }
+    ReconstructionSettings s;
+    s.gridResolution = 64;
+    s.smoothIterations = 0;
+    s.solidify = false;
+    ReconstructionResult open = reconstructMesh(depth, s, &mask);
+    CHECK(open.ok && open.stats.usedMask && !open.stats.solid);
+    // Only the masked square survives (about a quarter of the grid).
+    CHECK(open.stats.triangleCount < 2u * 63u * 63u / 3u);
+
+    s.solidify = true;
+    ReconstructionResult solid = reconstructMesh(depth, s, &mask);
+    CHECK(solid.ok && solid.stats.solid);
+    CHECK(solid.mesh.triangleCount() > 2 * open.mesh.triangleCount());
+    // Closed shell: every edge (by position) is shared by exactly two triangles.
+    std::map<std::pair<std::tuple<int, int, int>, std::tuple<int, int, int>>, int> edges;
+    auto key = [](const glm::vec3& p) {
+        return std::make_tuple(static_cast<int>(std::lround(p.x * 1e4f)), static_cast<int>(std::lround(p.y * 1e4f)),
+                               static_cast<int>(std::lround(p.z * 1e4f)));
+    };
+    const MeshData& m = solid.mesh;
+    for (size_t t = 0; t + 2 < m.indices.size(); t += 3)
+        for (int e = 0; e < 3; ++e) {
+            auto a = key(m.vertices[m.indices[t + e]].position);
+            auto b = key(m.vertices[m.indices[t + (e + 1) % 3]].position);
+            if (a == b) continue;
+            edges[std::minmax(a, b)]++;
+        }
+    int open1 = 0;
+    for (const auto& kv : edges)
+        if (kv.second == 1) ++open1;
+    CHECK(open1 == 0);
+    // Back surface lies behind the front (farther from the camera at the origin).
+    float frontMax = 0.0f, allMax = 0.0f;
+    for (const Vertex& v : open.mesh.vertices) frontMax = std::max(frontMax, glm::length(v.position));
+    for (const Vertex& v : m.vertices) allMax = std::max(allMax, glm::length(v.position));
+    CHECK(allMax > frontMax);
+
+    // Normal map of a fronto-parallel plane points straight at the camera.
+    const ImageRGBA nm = computeDepthNormalMap(makeDepth(32, 32, 0.5f), s, 32);
+    CHECK(nm.width == 32 && nm.height == 32);
+    CHECK(nm.pixels[(16 * 32 + 16) * 4 + 2] > 250);
+}
+
 int main() {
     testDepthMapping();
     testGridSize();
@@ -200,6 +327,9 @@ int main() {
     testBackgroundClipAndErrors();
     testBilateralPreservesEdges();
     testImageIO();
+    testArchKit();
+    testBatchBuilder();
+    testSolidify();
     std::printf("\n%d/%d checks passed\n", g_checks - g_failures, g_checks);
     return g_failures == 0 ? 0 : 1;
 }

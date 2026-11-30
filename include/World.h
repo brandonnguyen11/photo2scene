@@ -1,8 +1,12 @@
 #pragma once
 // World.h — data-driven immersive world (terrain, props, water, grass, sky defaults)
 
+#include "BatchBuilder.h"
+#include "InstancedForest.h"
+#include "Materials.h"
 #include "Mesh.h"
 #include "Sky.h"
+#include "StaticBatch.h"
 #include "Terrain.h"
 
 #include <glad/gl.h>
@@ -18,19 +22,6 @@ struct PhotoSpot {
     float facingYawDeg = 0.0f;
 };
 
-enum class WorldMaterial : int {
-    Plain = 0,
-    Grass = 1,
-    Gravel = 2,
-    Hedge = 3,
-    Sand = 4,
-    Stone = 5,
-    Water = 6,
-    Wood = 7,
-    Stucco = 8,
-    Bark = 9
-};
-
 struct WorldObject {
     std::string name;
     Mesh mesh;
@@ -40,6 +31,38 @@ struct WorldObject {
     bool castsShadow = true;
     bool visible = true;
     bool twoSided = false;
+};
+
+// A body of water (rendered by the water shader).
+struct WaterBody {
+    Mesh mesh;
+    glm::mat4 model{1.0f};
+    float level = 0.0f;
+    float waveScale = 0.2f;
+    float clipRadius = 0.0f;     // >0: circular clip in local XZ
+    float shoreZ = 1e6f;         // discard inland of this world Z (beach)
+    float clarity = 1.0f;
+    glm::vec3 deepColor{0.02f, 0.12f, 0.22f};     // sRGB
+    glm::vec3 shallowColor{0.15f, 0.45f, 0.48f};  // sRGB
+};
+
+// Point light placed by the world (lanterns). Brightness scales with night.
+struct WorldLight {
+    glm::vec3 position{0.0f};
+    glm::vec3 color{1.0f, 0.75f, 0.45f};  // linear
+    float intensity = 8.0f;
+    float radius = 9.0f;
+    bool nightOnly = true;
+};
+
+// GPU-simulated fountain jet (stateless particles).
+struct FountainJet {
+    glm::vec3 origin{0.0f};
+    glm::vec3 velocity{0.0f, 6.0f, 0.0f};
+    float spread = 0.06f;
+    float size = 0.06f;
+    float ring = 0.0f;
+    int count = 600;
 };
 
 struct GrassInstance {
@@ -64,7 +87,13 @@ struct WorldDesc {
     float waterShoreZ = 1e6f;      // discard water inland of this Z (beach)
     bool waterCircular = false;
     int grassCount = 60000;
+    float grassFar = 70.0f;
 };
+
+// Height field used by the Versailles world (terraces stepping down to the canal).
+float versaillesHeight(float x, float z);
+glm::vec2 versaillesSplat(float x, float z);
+MeshData makeGrassClumpMesh();
 
 class World {
 public:
@@ -81,12 +110,21 @@ public:
     const Sky& sky() const { return sky_; }
 
     const std::vector<WorldObject>& objects() const { return objects_; }
+    const StaticBatch& staticBatch() const { return batch_; }
+    const InstancedForest& forest() const { return forest_; }
+    bool terrainSplat() const { return terrainSplat_; }
+    const std::vector<WaterBody>& waters() const { return waters_; }
+    const std::vector<WorldLight>& lights() const { return lights_; }
+    const std::vector<FountainJet>& jets() const { return jets_; }
+    size_t triangleCount() const { return batch_.triangleCount(); }
+    float grassFar() const { return desc_.grassFar; }
+    glm::vec3 grassColor() const { return grassColor_; }
     const Mesh& terrainMesh() const { return terrainGpu_; }
     const Mesh& backdropMesh() const { return backdropGpu_; }
     const Mesh& waterMesh() const { return waterGpu_; }
     const Mesh& grassMesh() const { return grassGpu_; }
     bool hasGrass() const { return grassGpu_.instanceCount() > 0; }
-    bool hasWater() const { return desc_.hasWater && waterGpu_.valid(); }
+    bool hasWater() const { return !waters_.empty(); }
 
     glm::vec3 center() const { return center_; }
     float radius() const { return radius_; }
@@ -105,6 +143,9 @@ private:
     void buildRoyalGarden();
     void buildBeach();
     void buildForest();
+    void buildVersailles();
+    WaterBody& addWater(MeshData mesh, const glm::mat4& model, float level, float waveScale,
+                        const glm::vec3& deep, const glm::vec3& shallow, float clarity = 1.0f);
     void buildGrass(int count, float minX, float maxX, float minZ, float maxZ,
                     const std::function<bool(float, float)>& mask);
     void addBox(const std::string& name, const glm::vec3& minC, const glm::vec3& maxC,
@@ -123,6 +164,15 @@ private:
     Mesh waterGpu_;
     Mesh grassGpu_;
     std::vector<WorldObject> objects_;
+    BatchBuilder builder_{28.0f};
+    StaticBatch batch_;
+    InstancedForest forest_;
+    bool terrainSplat_ = false;
+    std::vector<WaterBody> waters_;
+    std::vector<WorldLight> lights_;
+    std::vector<FountainJet> jets_;
+    glm::vec3 grassColor_{0.28f, 0.58f, 0.20f};
+    float grassScale_ = 1.0f;
     glm::vec3 center_{0.0f, 1.0f, 0.0f};
     float radius_ = 40.0f;
     WorldMaterial terrainMaterial_ = WorldMaterial::Grass;

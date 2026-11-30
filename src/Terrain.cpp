@@ -53,7 +53,9 @@ bool Terrain::build(const TerrainDesc& desc) {
             const float wz = v * half_;
             float h = 0.0f;
 
-          if (desc.type == "beach") {
+          if (desc.heightFn) {
+              h = desc.heightFn(wx, wz);
+          } else if (desc.type == "beach") {
     const float waterY = 0.12f;   // keep in sync with water level
     const float shoreZ = -6.0f;   // keep in sync with waterShoreZ
 
@@ -118,7 +120,7 @@ bool Terrain::build(const TerrainDesc& desc) {
             const float wy = heights_[static_cast<size_t>(z) * res_ + x];
             Vertex vert;
             vert.position = {wx, wy, wz};
-            vert.uv = {u * uvScale, v * uvScale};
+            vert.uv = desc.splatFn ? desc.splatFn(wx, wz) : glm::vec2(u * uvScale, v * uvScale);
             vert.normal = {0, 1, 0};
             mesh_.vertices.push_back(vert);
         }

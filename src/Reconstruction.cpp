@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <map>
 
 void gridSizeFor(int w, int h, int resolution, int& cols, int& rows) {
     resolution = std::max(resolution, 2);
@@ -94,7 +95,76 @@ void bilateralSmooth(std::vector<float>& grid, int cols, int rows, float rangeSi
     }
 }
 
-ReconstructionResult reconstructMesh(const DepthImage& depth, const ReconstructionSettings& s) {
+namespace {
+
+// Two-pass chamfer distance transform (3-4 metric) over valid grid cells: distance
+// (in grid steps) from each valid cell to the nearest invalid one / grid border.
+std::vector<float> distanceToSilhouette(const std::vector<char>& valid, int cols, int rows) {
+    const float INF = 1e9f;
+    std::vector<float> d(valid.size());
+    for (size_t i = 0; i < valid.size(); ++i) d[i] = valid[i] ? INF : 0.0f;
+    auto at = [&](int x, int y) -> float {
+        if (x < 0 || y < 0 || x >= cols || y >= rows) return 0.0f;
+        return d[static_cast<size_t>(y) * cols + x];
+    };
+    for (int y = 0; y < rows; ++y)
+        for (int x = 0; x < cols; ++x) {
+            float& v = d[static_cast<size_t>(y) * cols + x];
+            if (v == 0.0f) continue;
+            v = std::min({v, at(x - 1, y) + 1.0f, at(x, y - 1) + 1.0f, at(x - 1, y - 1) + 1.4142f,
+                          at(x + 1, y - 1) + 1.4142f});
+        }
+    for (int y = rows - 1; y >= 0; --y)
+        for (int x = cols - 1; x >= 0; --x) {
+            float& v = d[static_cast<size_t>(y) * cols + x];
+            if (v == 0.0f) continue;
+            v = std::min({v, at(x + 1, y) + 1.0f, at(x, y + 1) + 1.0f, at(x + 1, y + 1) + 1.4142f,
+                          at(x - 1, y + 1) + 1.4142f});
+        }
+    return d;
+}
+
+}  // namespace
+
+ImageRGBA computeDepthNormalMap(const DepthImage& depth, const ReconstructionSettings& s, int maxSide) {
+    ImageRGBA out;
+    if (depth.empty()) return out;
+    int cols = 0, rows = 0;
+    gridSizeFor(depth.width, depth.height, maxSide, cols, rows);
+    std::vector<float> g = resampleBilinear(depth, cols, rows);
+    bilateralSmooth(g, cols, rows, 0.02f, 1);
+    const float aspect = static_cast<float>(depth.width) / depth.height;
+    const float halfH = std::tan(glm::radians(std::clamp(s.fovYDeg, 5.0f, 150.0f)) * 0.5f);
+    const float halfW = halfH * aspect;
+    auto P = [&](int x, int y) {
+        x = std::clamp(x, 0, cols - 1);
+        y = std::clamp(y, 0, rows - 1);
+        const float u = static_cast<float>(x) / (cols - 1), v = static_cast<float>(y) / (rows - 1);
+        const float z = mapDepthToDistance(g[static_cast<size_t>(y) * cols + x], s);
+        return glm::vec3((2.0f * u - 1.0f) * halfW * z, (1.0f - 2.0f * v) * halfH * z, -z);
+    };
+    out.width = cols;
+    out.height = rows;
+    out.pixels.resize(static_cast<size_t>(cols) * rows * 4);
+    for (int y = 0; y < rows; ++y)
+        for (int x = 0; x < cols; ++x) {
+            const glm::vec3 dx = P(x + 1, y) - P(x - 1, y);
+            const glm::vec3 dy = P(x, y - 1) - P(x, y + 1);  // image rows grow downward
+            glm::vec3 n = glm::cross(dx, dy);
+            const float len = glm::length(n);
+            n = len > 1e-12f ? n / len : glm::vec3(0, 0, 1);
+            if (n.z < 0.0f) n = -n;  // face the camera
+            unsigned char* px = &out.pixels[(static_cast<size_t>(y) * cols + x) * 4];
+            px[0] = static_cast<unsigned char>(std::lround((n.x * 0.5f + 0.5f) * 255.0f));
+            px[1] = static_cast<unsigned char>(std::lround((n.y * 0.5f + 0.5f) * 255.0f));
+            px[2] = static_cast<unsigned char>(std::lround((n.z * 0.5f + 0.5f) * 255.0f));
+            px[3] = 255;
+        }
+    return out;
+}
+
+ReconstructionResult reconstructMesh(const DepthImage& depth, const ReconstructionSettings& s,
+                                     const DepthImage* mask) {
     const auto t0 = std::chrono::steady_clock::now();
     ReconstructionResult result;
 
@@ -123,6 +193,9 @@ ReconstructionResult reconstructMesh(const DepthImage& depth, const Reconstructi
     std::vector<Vertex> verts(n);
     std::vector<float> zs(n);
     std::vector<char> valid(n, 1);
+    const bool useMask = mask && !mask->empty() && s.isolateSubject && !s.flatPlane;
+    std::vector<float> maskGrid;
+    if (useMask) maskGrid = resampleBilinear(*mask, cols, rows);
 
     for (int j = 0; j < rows; ++j) {
         const float v = static_cast<float>(j) / (rows - 1);  // 0 = top row of the photo
@@ -132,6 +205,7 @@ ReconstructionResult reconstructMesh(const DepthImage& depth, const Reconstructi
             float d = grid[k];
             if (s.invertDepth) d = 1.0f - d;
             if (s.backgroundClip > 0.0f && !s.flatPlane && d < s.backgroundClip) valid[k] = 0;
+            if (useMask && maskGrid[k] < s.maskThreshold) valid[k] = 0;
 
             const float z = s.flatPlane ? flatZ : mapDepthToDistance(grid[k], s);
             zs[k] = z;
@@ -181,7 +255,78 @@ ReconstructionResult reconstructMesh(const DepthImage& depth, const Reconstructi
         return result;
     }
 
-    // 5) Compact: drop vertices no triangle uses.
+    // 5) Solidify (optional): inflate a back surface behind the visible one and stitch the
+    //    silhouette with side walls, so the subject becomes a closed volume that casts
+    //    believable shadows and can be orbited. Thickness follows the distance transform of
+    //    the silhouette (round in the middle, thin at the edges): t = T * sqrt(d / dmax).
+    std::vector<Vertex> backVerts;
+    std::vector<uint32_t> backIdx, sideIdx;
+    std::vector<Vertex> sideVerts;
+    const bool solid = s.solidify && useMask && !s.flatPlane;
+    if (solid) {
+        std::vector<char> used(n, 0);
+        for (uint32_t i : indices) used[i] = 1;
+        const std::vector<float> dist = distanceToSilhouette(used, cols, rows);
+        float dmax = 1.0f;
+        float zsum = 0.0f;
+        int zc = 0;
+        glm::vec3 lo(1e30f), hi(-1e30f);
+        for (size_t k = 0; k < n; ++k)
+            if (used[k]) {
+                dmax = std::max(dmax, dist[k]);
+                zsum += zs[k];
+                ++zc;
+                lo = glm::min(lo, verts[k].position);
+                hi = glm::max(hi, verts[k].position);
+            }
+        const float width = std::max(hi.x - lo.x, hi.y - lo.y);
+        const float T = s.thickness * width;
+        backVerts.resize(n);
+        for (size_t k = 0; k < n; ++k) {
+            const glm::vec3 p = verts[k].position;
+            const float t = T * std::sqrt(std::min(dist[k] / dmax, 1.0f)) + 0.01f * width;
+            backVerts[k] = verts[k];
+            backVerts[k].position = p + glm::normalize(p) * t;  // along the view ray: invisible from the photo camera
+        }
+        // back faces: reversed winding
+        for (size_t t = 0; t + 2 < indices.size(); t += 3) {
+            backIdx.push_back(indices[t]);
+            backIdx.push_back(indices[t + 2]);
+            backIdx.push_back(indices[t + 1]);
+        }
+        // boundary edges (used by exactly one triangle) -> side walls
+        std::map<std::pair<uint32_t, uint32_t>, int> edgeCount;
+        for (size_t t = 0; t + 2 < indices.size(); t += 3)
+            for (int e = 0; e < 3; ++e) {
+                uint32_t a = indices[t + e], b = indices[t + (e + 1) % 3];
+                edgeCount[std::minmax(a, b)]++;
+            }
+        for (size_t t = 0; t + 2 < indices.size(); t += 3)
+            for (int e = 0; e < 3; ++e) {
+                const uint32_t a = indices[t + e], b = indices[t + (e + 1) % 3];
+                if (edgeCount[std::minmax(a, b)] != 1) continue;
+                const uint32_t base = static_cast<uint32_t>(sideVerts.size());
+                Vertex fa = verts[a], fb = verts[b], ba = backVerts[a], bb = backVerts[b];
+                sideVerts.insert(sideVerts.end(), {fa, fb, bb, ba});
+                // front triangle is CCW from the camera: walking a->b keeps the interior on
+                // the left, so (a, b, b', a') reversed faces outward.
+                sideIdx.insert(sideIdx.end(), {base, base + 3, base + 2, base, base + 2, base + 1});
+                const glm::vec3 cTri = (verts[indices[t]].position + verts[indices[t + 1]].position +
+                                        verts[indices[t + 2]].position) / 3.0f;
+                const glm::vec3 mid = 0.5f * (fa.position + fb.position);
+                const glm::vec3 view = glm::normalize(mid);
+                glm::vec3 outward = mid - cTri;
+                outward -= view * glm::dot(outward, view);
+                const glm::vec3 fn = glm::cross(ba.position - fa.position, bb.position - fa.position);
+                if (glm::dot(fn, outward) < 0.0f) {
+                    const size_t k = sideIdx.size() - 6;
+                    std::swap(sideIdx[k + 1], sideIdx[k + 2]);
+                    std::swap(sideIdx[k + 4], sideIdx[k + 5]);
+                }
+            }
+    }
+
+    // 6) Compact: drop vertices no triangle uses.
     std::vector<uint32_t> remap(n, std::numeric_limits<uint32_t>::max());
     MeshData& mesh = result.mesh;
     mesh.vertices.reserve(n);
@@ -193,8 +338,21 @@ ReconstructionResult reconstructMesh(const DepthImage& depth, const Reconstructi
         idx = remap[idx];
     }
     mesh.indices = std::move(indices);
+    if (solid) {
+        std::vector<uint32_t> remapB(n, std::numeric_limits<uint32_t>::max());
+        for (uint32_t idx : backIdx) {
+            if (remapB[idx] == std::numeric_limits<uint32_t>::max()) {
+                remapB[idx] = static_cast<uint32_t>(mesh.vertices.size());
+                mesh.vertices.push_back(backVerts[idx]);
+            }
+            mesh.indices.push_back(remapB[idx]);
+        }
+        const uint32_t sideBase = static_cast<uint32_t>(mesh.vertices.size());
+        mesh.vertices.insert(mesh.vertices.end(), sideVerts.begin(), sideVerts.end());
+        for (uint32_t i : sideIdx) mesh.indices.push_back(sideBase + i);
+    }
 
-    // 6) Normals + bounds.
+    // 7) Normals + bounds (front, back and sides share no vertices: creases stay sharp).
     mesh.computeNormals();
     mesh.computeBounds();
 
@@ -204,6 +362,8 @@ ReconstructionResult reconstructMesh(const DepthImage& depth, const Reconstructi
     result.stats.vertexCount = mesh.vertices.size();
     result.stats.triangleCount = mesh.triangleCount();
     result.stats.droppedTriangles = dropped;
+    result.stats.usedMask = useMask;
+    result.stats.solid = solid;
     result.stats.timeMs =
         std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     return result;

@@ -17,6 +17,8 @@ struct DepthJobResult {
     bool ok = false;
     std::string rgbPath;     // preprocessed photo (EXIF-rotated, resized)  -> texture
     std::string depthPath;   // 16-bit PNG, 1.0 = nearest                   -> geometry
+    std::string maskPath;    // optional subject matte (8-bit)              -> cut-out
+    std::string albedoPath;  // optional intrinsic albedo (shading removed) -> relighting
     std::string error;       // human-readable failure reason
     std::string log;         // full stdout/stderr of the Python process
     double seconds = 0.0;    // wall-clock time including Python start-up

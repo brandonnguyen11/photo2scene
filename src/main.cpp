@@ -30,12 +30,24 @@ int main(int argc, char** argv) {
         else if (arg == "--export") options.exportOriginalView = true;
         else if (arg == "--yaw") options.yawDeg = std::stof(next());
         else if (arg == "--pitch") options.pitchDeg = std::stof(next());
-        else if (arg == "--size") {
+        else if (arg == "--time") options.timeOfDay = std::stof(next());
+        else if (arg == "--debug") options.debugView = std::stoi(next());
+        else if (arg == "--preset") options.preset = std::stoi(next());
+        else if (arg == "--classic") options.classic = true;
+        else if (arg == "--frames") options.warmupFrames = std::stoi(next());
+        else if (arg == "--photo") options.photoDemo = std::stof(next());
+        else if (arg == "--cam") {
+            const std::string s = next();
+            options.hasCam = std::sscanf(s.c_str(), "%f,%f,%f,%f,%f,%f", &options.cam[0], &options.cam[1],
+                                         &options.cam[2], &options.cam[3], &options.cam[4], &options.cam[5]) == 6;
+        } else if (arg == "--size") {
             const std::string s = next();
             std::sscanf(s.c_str(), "%dx%d", &options.width, &options.height);
         } else if (arg == "--help" || arg == "-h") {
             std::printf("Photo2Scene [--image photo.jpg] [--depth depth.png] [--dummy] "
-                        "[--size WxH] [--screenshot out.png] [--yaw deg] [--pitch deg] [--export]\n");
+                        "[--size WxH] [--screenshot out.png] [--yaw deg] [--pitch deg] [--export]\n"
+                        "            [--world id] [--time H] [--preset 0-3] [--classic] [--debug N]\n"
+                        "            [--cam tx,ty,tz,yawDeg,pitchDeg,dist] [--frames N]\n");
             return 0;
         } else {
             std::fprintf(stderr, "Unknown argument: %s (try --help)\n", arg.c_str());
