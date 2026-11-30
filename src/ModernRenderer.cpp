@@ -692,6 +692,7 @@ void ModernRenderer::render(const World& world, const Scene* photoScene, bool sh
         const glm::vec3 tc = world.terrainColor();
         glVertexAttrib4f(3, tc.r, tc.g, tc.b, static_cast<float>(matId(world.terrainMaterial())) / 255.0f);
         gbuffer_.setBool("uTerrainSplat", world.terrainSplat());
+        gbuffer_.setFloat("uSandTop", world.sandTop());
         if (world.terrainMesh().valid()) world.terrainMesh().draw();
         gbuffer_.setBool("uTerrainSplat", false);
         const glm::vec3 bc = world.backdropColor();

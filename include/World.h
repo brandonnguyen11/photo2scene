@@ -137,6 +137,7 @@ public:
     const InstancedForest& forest() const { return forest_; }
     bool terrainSplat() const { return terrainSplat_; }
     float causticLevel() const { return causticLevel_; }
+    float sandTop() const { return sandTop_; }
     const std::vector<WaterBody>& waters() const { return waters_; }
     const std::vector<WorldLight>& lights() const { return lights_; }
     const std::vector<FountainJet>& jets() const { return jets_; }
@@ -205,6 +206,7 @@ private:
     std::vector<glm::vec3> attachedJetLocal_;  // local offsets of emitters riding the castle
     bool terrainSplat_ = false;
     float causticLevel_ = -1e4f;
+    float sandTop_ = -1e4f;
     std::vector<WaterBody> waters_;
     std::vector<WorldLight> lights_;
     std::vector<FountainJet> jets_;
