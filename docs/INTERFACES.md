@@ -34,6 +34,14 @@ All files are written to `--output-dir` with the prefix `<name>`.
 | `<name>_depth_vis.png` | 8-bit color PNG | Preview only (inferno colormap). Not read by the app. |
 | `<name>_mask.png` | 8-bit single channel, same size | Matte of the main subject, 255 = subject (optional; the app works without it). Made by RT-DETR v2 (boxes) + SAM 2.1 (box-prompted masks); GrabCut seeded by depth if those models are unavailable (`--segmenter`). Carried objects (ball, racket, bag) are merged into the person holding them. |
 | `<name>_people.png` | 8-bit single channel, same size | Instance labels: 0 = background, k = subject ranked k (1 = main: confidence x size x centrality x nearness). Drives the app's *Subject* picker. `_meta.json` lists them under `subjects`. |
+
+### Full-3D completion (`ai/image_to_3d.py`, runs after depth estimation)
+
+| File | Format | Meaning |
+|---|---|---|
+| `<name>_full3d.obj` | Wavefront OBJ (v, vt, vn, f) | Closed 360-degree mesh of the main subject predicted by TripoSR. Frame: +Y up, the photo camera looks down -Z, so the visible side faces +Z. Per-corner UVs into the atlas. The app fits it into the depth reconstruction's bounding box. |
+| `<name>_full3d.png` | 8-bit RGB atlas | One small cell per triangle. The photo is re-projected where the camera saw the surface (occlusion-tested); elsewhere TripoSR's colour field is used, colour-matched to the photo. |
+| `<name>_full3d.json` | JSON | Timings, triangle count, the fraction of the surface textured from the photo. |
 | `<name>_albedo.png` | 8-bit RGB, same size | Shading-free albedo from intrinsic decomposition (optional). Used for relighting when *Relight shading-free albedo* is on. |
 | `<name>_meta.json` | JSON | `model`, `device`, `width`, `height`, `model_load_ms`, `inference_ms`, `total_ms`, `raw_min`, `raw_max`, `convention`, `outputs`. Used for experiment timing tables. |
 

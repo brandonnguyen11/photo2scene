@@ -214,6 +214,20 @@ void App::drawReconstructionSection() {
         helpMarker("Pick who is cut out. Subjects are ranked by detector confidence, size, "
                    "how central and how near they are; a ball or racket they hold comes with them.");
     }
+    {
+        ImGui::BeginDisabled(!full3dReady_);
+        if (ImGui::Checkbox("AI full 3D shape (TripoSR)", &useFull3d_)) commit = true;
+        ImGui::EndDisabled();
+        helpMarker("A learned image-to-3D model (TripoSR) predicts the hidden back and sides of the main "
+                   "subject as a closed 360-degree mesh. The photo textures the side the camera saw; "
+                   "the model's predicted colour fills in the rest. Runs automatically after depth "
+                   "estimation (~10 s; first run downloads ~1.7 GB of weights).");
+        if (!full3dReady_) {
+            ImGui::SameLine();
+            ImGui::TextDisabled(depthEstimator_.busy() ? "(predicting...)" : "(not available)");
+        }
+        ImGui::Checkbox("Run full-3D after depth estimation", &depthEstimator_.config.full3d);
+    }
     if (ImGui::Checkbox("Solidify (closed volume)", &recon_.solidify)) commit = true;
     helpMarker("Builds a full body instead of a cut-out: every part is inflated as deep as it is "
                "wide (Poisson inflation of the silhouette), around the pose from the depth map.");

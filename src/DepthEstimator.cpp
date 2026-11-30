@@ -51,13 +51,14 @@ DepthEstimator::~DepthEstimator() {
     if (worker_.joinable()) worker_.join();
 }
 
-bool DepthEstimator::start(const std::string& imagePath) {
+template <class F>
+bool DepthEstimator::launch(F job) {
     if (busy()) return false;
     if (worker_.joinable()) worker_.join();
     state_ = DepthJobState::Running;
     startTime_ = std::chrono::steady_clock::now();
-    worker_ = std::thread([this, cfg = config, imagePath]() {
-        DepthJobResult r = runJob(cfg, imagePath);
+    worker_ = std::thread([this, job]() {
+        DepthJobResult r = job();
         {
             std::lock_guard<std::mutex> lock(mutex_);
             result_ = std::move(r);
@@ -65,6 +66,48 @@ bool DepthEstimator::start(const std::string& imagePath) {
         state_ = DepthJobState::Finished;
     });
     return true;
+}
+
+bool DepthEstimator::start(const std::string& imagePath) {
+    return launch([cfg = config, imagePath]() { return runJob(cfg, imagePath); });
+}
+
+bool DepthEstimator::startFull3D(const std::string& rgbPath, const std::string& maskPath, const std::string& stem) {
+    return launch([cfg = config, rgbPath, maskPath, stem]() { return runFull3DJob(cfg, rgbPath, maskPath, stem); });
+}
+
+DepthJobResult DepthEstimator::runFull3DJob(DepthEstimatorConfig cfg, std::string rgbPath, std::string maskPath,
+                                            std::string stem) {
+    const auto t0 = std::chrono::steady_clock::now();
+    DepthJobResult r;
+    r.full3d = true;
+    const fs::path outDir = fs::u8path(cfg.outputDir);
+    const fs::path script = fs::u8path(cfg.scriptPath).parent_path() / "image_to_3d.py";
+    const fs::path logPath = outDir / (stem + "_full3d_log.txt");
+    const fs::path objPath = outDir / (stem + "_full3d.obj");
+    const fs::path texPath = outDir / (stem + "_full3d.png");
+    std::error_code ec;
+    fs::remove(objPath, ec);
+    fs::remove(texPath, ec);
+    if (!fs::exists(script)) {
+        r.error = "Python script not found: " + script.u8string();
+        return r;
+    }
+    std::string cmd = quote(cfg.pythonExe) + " " + quote(script.u8string()) + " --rgb " + quote(rgbPath) +
+                      " --mask " + quote(maskPath) + " --output-dir " + quote(cfg.outputDir) + " --name " +
+                      quote(stem) + " --device " + cfg.device;
+    cmd += " > " + quote(logPath.u8string()) + " 2>&1";
+    const int exitCode = runCommand(cmd);
+    r.log = readAll(logPath);
+    r.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (exitCode != 0 || !fs::exists(objPath) || !fs::exists(texPath)) {
+        r.error = exitCode != 0 ? extractError(r.log) : "image_to_3d.py finished but the mesh is missing (see log).";
+        return r;
+    }
+    r.ok = true;
+    r.objPath = objPath.u8string();
+    r.texPath = texPath.u8string();
+    return r;
 }
 
 double DepthEstimator::elapsedSeconds() const {

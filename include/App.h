@@ -134,6 +134,13 @@ private:
     int subjectCount_ = 0;
     int subjectChoice_ = 1;    // 1..N = that ranked subject, 0 = everyone detected
     void applySubjectChoice();
+    void keepCameraAboveGround();
+    // Full-3D completion (TripoSR): predicted 360-degree mesh of the main subject.
+    MeshData full3dMesh_;
+    Texture2D full3dTex_;
+    bool full3dReady_ = false;
+    bool useFull3d_ = true;    // use the AI mesh instead of the depth relief when available
+    bool full3dActive() const;  // orbit camera never dips under terrain / water / ground plane
     ImageRGBA photoAlbedo_;    // intrinsic albedo (empty if unavailable)
     bool useDelit_ = true;     // relight the shading-free albedo instead of the raw photo
     GLuint activePhotoTexture() const;

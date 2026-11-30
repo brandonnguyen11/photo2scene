@@ -250,6 +250,7 @@ void App::run() {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
         handleInput(dt);
+        if (!walkMode_.active() && !photoMode_.active()) keepCameraAboveGround();
         if (walkMode_.active()) {
             walkMode_.update(dt, static_cast<float>(now), camera_, world_, window_);
             walkMode_.drawHud(static_cast<float>(now));
@@ -475,7 +476,12 @@ void App::placePhotoInWorld() {
     }
 
     glm::vec3 pos = spot.position;
-    pos.y = world_.terrain().heightAt(pos.x, pos.z);
+    // Stand on whatever is there: terrain, or a deck / terrace / step within 3 m above it
+    // (the beach spot is on the pier; terrain height alone would bury the subject in it).
+    {
+        const float t = world_.terrain().heightAt(pos.x, pos.z);
+        pos.y = world_.collision().groundHeight(pos.x, pos.z, t + 2.5f, 0.5f, t);
+    }
 
     const float height = std::max(scene_.boundsMax().y - scene_.boundsMin().y, 0.15f);
     const float scale = photoHeightM_ / height;
@@ -512,8 +518,28 @@ void App::pollDepthJob() {
     DepthJobResult r;
     if (!depthEstimator_.poll(r)) return;
 
-    depthSeconds_ = r.seconds;
     lastLog_ = r.log;
+    if (r.full3d) {
+        if (!r.ok) {
+            setStatus(StatusLevel::Error, "Full-3D completion failed (depth relief kept): " + r.error);
+            return;
+        }
+        std::string e;
+        ImageRGBA tex;
+        if (!loadObjMesh(r.objPath, full3dMesh_, &e) || !ImageLoader::loadRGBA(r.texPath, tex, &e)) {
+            setStatus(StatusLevel::Error, "Could not load the full-3D mesh: " + e);
+            return;
+        }
+        full3dTex_.create(tex);
+        full3dReady_ = true;
+        rebuildMesh();
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), "AI full-3D model ready (%zu triangles, %.1f s). Toggle it under Subject & solid body.",
+                      full3dMesh_.triangleCount(), r.seconds);
+        setStatus(StatusLevel::Success, buf);
+        return;
+    }
+    depthSeconds_ = r.seconds;
     if (!r.ok) {
         setStatus(StatusLevel::Error, "Depth estimation failed: " + r.error);
         return;
@@ -556,12 +582,22 @@ void App::pollDepthJob() {
         if (ImageLoader::loadRGBA(r.albedoPath, photoAlbedo_, &e2)) photoAlbedoTex_.create(photoAlbedo_);
         else photoAlbedo_ = ImageRGBA{};
     }
+    full3dReady_ = false;
+    full3dMesh_ = MeshData{};
+    full3dTex_.destroy();
     depthPathInput_ = r.depthPath;
     applyDepth(std::move(depth));
 
-    char buf[128];
+    char buf[160];
     std::snprintf(buf, sizeof(buf), "Depth estimated in %.1f s.", r.seconds);
     setStatus(StatusLevel::Success, buf);
+    // Then let TripoSR predict the hidden back of the main subject (shown when it is ready).
+    if (depthEstimator_.config.full3d && !depthEstimator_.config.dummy && !r.maskPath.empty()) {
+        std::string stem = fs::u8path(r.rgbPath).filename().u8string();
+        if (stem.size() > 8) stem = stem.substr(0, stem.size() - 8);  // strip "_rgb.png"
+        if (depthEstimator_.startFull3D(r.rgbPath, r.maskPath, stem))
+            setStatus(StatusLevel::Busy, std::string(buf) + " Predicting the full 3D shape (TripoSR)...");
+    }
 }
 
 bool App::loadDepthFile(const std::string& path) {
@@ -611,6 +647,42 @@ void App::applyDepth(DepthImage depth) {
     }
 }
 
+void App::keepCameraAboveGround() {
+    // Height the eye must stay above at (x, z): terrain (sampled around the eye so the near
+    // plane never clips a slope) or the surface of any pool/lake/river it is over; in the
+    // classic viewer, the ground plane under the reconstruction.
+    float margin = 0.6f;  // clears low box hedges and kerbs too
+    auto floorAt = [&](float x, float z) -> float {
+        if (!immersiveMode_) return scene_.ground().model[3].y;
+        float h = -1e30f;
+        constexpr float r = 0.6f;
+        const glm::vec2 offs[5] = {{0, 0}, {r, 0}, {-r, 0}, {0, r}, {0, -r}};
+        for (const glm::vec2& o : offs) h = std::max(h, world_.terrain().heightAt(x + o.x, z + o.y));
+        for (const WaterBody& w : world_.waters()) {
+            const glm::vec3 a = glm::vec3(w.model * glm::vec4(w.boundsMin, 1.0f));
+            const glm::vec3 b = glm::vec3(w.model * glm::vec4(w.boundsMax, 1.0f));
+            if (x >= std::min(a.x, b.x) && x <= std::max(a.x, b.x) && z >= std::min(a.z, b.z) && z <= std::max(a.z, b.z))
+                h = std::max(h, w.level + 0.15f);
+        }
+        return h;
+    };
+    if (!immersiveMode_) {
+        if (!scene_.showGround || !scene_.hasReconstruction()) return;
+        margin = 0.01f + 0.01f * scene_.radius();
+    }
+    // The orbit target itself must not be buried (panning down into a hill).
+    const float tFloor = floorAt(camera_.target.x, camera_.target.z) + 0.05f;
+    if (camera_.target.y < tFloor) camera_.target.y = tFloor;
+    for (int it = 0; it < 3; ++it) {  // the eye moves horizontally as pitch changes: refine
+        const glm::vec3 eye = camera_.position();
+        const float need = floorAt(eye.x, eye.z) + margin;
+        if (eye.y >= need) return;
+        const float s = (need - camera_.target.y) / std::max(camera_.distance, 1e-4f);
+        if (s < 0.999f) camera_.pitch = std::min(std::max(camera_.pitch, std::asin(s) + 1e-3f), 1.55f);
+        else camera_.target.y += need - eye.y;  // orbiting from right above the ground: lift
+    }
+}
+
 void App::applySubjectChoice() {
     // Rank 1 uses Python's soft matte; other choices are cut from the instance label map
     // (hard labels, feathered by a 3x3 box so the rim still gets soft alpha).
@@ -644,10 +716,34 @@ void App::rebuildMesh() {
         return;
     }
     reconStats_ = r.stats;
+    if (full3dActive()) {
+        // Fit the predicted mesh into the depth reconstruction's box: same height, centred on it,
+        // so placement, framing and the original-view camera all keep working.
+        MeshData m = full3dMesh_;
+        const glm::vec3 tc = 0.5f * (r.mesh.boundsMin + r.mesh.boundsMax);
+        const glm::vec3 sc = 0.5f * (m.boundsMin + m.boundsMax);
+        const float k = (r.mesh.boundsMax.y - r.mesh.boundsMin.y) / std::max(m.boundsMax.y - m.boundsMin.y, 1e-6f);
+        for (Vertex& v : m.vertices) v.position = tc + (v.position - sc) * k;
+        m.computeBounds();
+        reconStats_.vertexCount = m.vertices.size();
+        reconStats_.triangleCount = m.triangleCount();
+        reconStats_.solid = true;
+        scene_.setReconstruction(m, full3dTex_.id());
+        renderer_.modern.photoNormalTex = 0;  // the depth normal map is in photo UVs, not atlas UVs
+        if (immersiveMode_) placePhotoInWorld();
+        return;
+    }
     scene_.setReconstruction(r.mesh, activePhotoTexture());
     photoNormalTex_.create(computeDepthNormalMap(depth_, recon_), false);
     renderer_.modern.photoNormalTex = photoNormalTex_.id();
     if (immersiveMode_) placePhotoInWorld();
+}
+
+bool App::full3dActive() const {
+    // The prediction is of the main subject only, cut out: other subject choices, the
+    // un-isolated photo and the flat-plane baseline use the depth relief.
+    return useFull3d_ && full3dReady_ && full3dTex_.valid() && recon_.isolateSubject && !recon_.flatPlane &&
+           subjectChoice_ == 1 && !photoMask_.empty();
 }
 
 GLuint App::activePhotoTexture() const {
