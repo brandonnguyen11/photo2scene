@@ -130,6 +130,14 @@ bool World::loadFromDesc(const WorldDesc& desc, std::string* error) {
         td.heightFn = versaillesHeight;
         td.splatFn = versaillesSplat;
         terrainSplat_ = true;
+    } else if (desc.builder == "royal_garden" || desc.builder == "loire") {
+        td.heightFn = loireHeight;
+        td.splatFn = loireSplat;
+        terrainSplat_ = true;
+    } else if (desc.builder == "forest") {
+        td.heightFn = forestWorldHeight;
+        td.splatFn = forestWorldSplat;
+        terrainSplat_ = true;
     }
     if (!terrain_.build(td)) {
         if (error) *error = "Failed to build terrain";
@@ -140,11 +148,13 @@ bool World::loadFromDesc(const WorldDesc& desc, std::string* error) {
     if (desc.builder == "beach") {
         buildBeach();
     } else if (desc.builder == "forest") {
-        buildForest();
+        buildForestV3();
     } else if (desc.builder == "versailles") {
         buildVersailles();
-    } else {
+    } else if (desc.builder == "royal_garden_v2") {
         buildRoyalGarden();
+    } else {
+        buildLoireGarden();
     }
 
     // Legacy single water sheet -> water body.
@@ -160,6 +170,8 @@ bool World::loadFromDesc(const WorldDesc& desc, std::string* error) {
         w.deepColor = waterDeep_;
         w.shallowColor = waterShallow_;
         w.clarity = desc_.builder == "beach" ? 0.8f : 1.0f;
+        w.boundsMin = glm::vec3(-1e4f);
+        w.boundsMax = glm::vec3(1e4f);
         waters_.push_back(std::move(w));
     }
 
@@ -175,6 +187,9 @@ void World::shutdown() {
     builder_.clear();
     batch_.destroy();
     forest_.destroy();
+    collision_.clear();
+    animated_.clear();
+    attachedJetLocal_.clear();
     waters_.clear();
     lights_.clear();
     jets_.clear();
@@ -188,11 +203,35 @@ void World::shutdown() {
 void World::update(float timeSeconds, float dt) {
     timeSeconds_ = timeSeconds;
     sky_.tick(dt);
+    updateAnimated(timeSeconds);
 }
 
 void World::addBox(const std::string& name, const glm::vec3& minC, const glm::vec3& maxC,
                    const glm::vec3& color, bool castShadow, WorldMaterial material) {
     addMesh(name, makeBoxMesh(minC, maxC), glm::mat4(1.0f), color, castShadow, material);
+    // Every solid box is a collider: low ones are walkable (paths, planks), tall ones block.
+    if (castShadow || maxC.y - minC.y < 0.6f) collision_.addBox(minC, maxC);
+}
+
+void World::addAnimatedProp(const BatchData& data, int kind, const glm::vec3& localCenter, float radius) {
+    AnimatedProp p;
+    p.batch.upload(data);
+    p.kind = kind;
+    p.localCenter = localCenter;
+    p.radius = radius;
+    animated_.push_back(std::move(p));
+}
+
+bool World::waterTooDeep(float x, float z, float groundY, float maxDepth) const {
+    for (const WaterBody& w : waters_) {
+        const glm::vec3 c(w.model[3]);
+        const float lx = x - c.x, lz = z - c.z;
+        if (lx < w.boundsMin.x || lx > w.boundsMax.x || lz < w.boundsMin.z || lz > w.boundsMax.z) continue;
+        if (w.clipRadius > 0.0f && lx * lx + lz * lz > w.clipRadius * w.clipRadius) continue;
+        if (w.shoreZ < 1e5f && z > w.shoreZ) continue;
+        if (w.level - groundY > maxDepth) return true;
+    }
+    return false;
 }
 
 void World::addMesh(const std::string& name, MeshData data, const glm::mat4& model,
@@ -205,6 +244,8 @@ WaterBody& World::addWater(MeshData mesh, const glm::mat4& model, float level, f
                            const glm::vec3& deep, const glm::vec3& shallow, float clarity) {
     WaterBody w;
     w.mesh.upload(mesh);
+    w.boundsMin = mesh.boundsMin;
+    w.boundsMax = mesh.boundsMax;
     w.model = model;
     w.level = level;
     w.waveScale = waveScale;
@@ -687,9 +728,6 @@ void World::buildBeach() {
 
     const glm::vec3 wood(0.48f, 0.32f, 0.18f);
     const glm::vec3 woodDark(0.32f, 0.20f, 0.11f);
-    const glm::vec3 rockCol(0.42f, 0.40f, 0.38f);
-    const glm::vec3 palmTrunk(0.45f, 0.32f, 0.16f);
-    const glm::vec3 frondCol(0.22f, 0.48f, 0.18f);
     const glm::vec3 thatch(0.55f, 0.40f, 0.18f);
     const glm::vec3 canvas(0.92f, 0.88f, 0.78f);
 
@@ -779,125 +817,10 @@ void World::buildBeach() {
     addBox("ridge", {cx - 3.0f, cy + 4.35f, cz - 0.15f}, {cx + 3.0f, cy + 4.55f, cz + 0.15f},
            woodDark, true, WorldMaterial::Wood);
 
-    // Irregular rocks clustered near the waterline.
-    for (int i = 0; i < 16; ++i) {
-        const float x = -24.0f + hash01(i, 2.0f) * 18.0f + (i % 3) * 3.0f;
-        const float z = -10.0f + hash01(i, 5.0f) * 14.0f;
-        const float y = terrain_.heightAt(x, z);
-        const float s = 0.7f + hash01(i, 9.0f) * 1.6f;
-        MeshData boulder = makeRockMesh(1.0f, 12, 9, 1.0f + i * 0.37f);
-        addMesh("rock", boulder,
-                trs({x, y + s * 0.15f, z}, hash01(i, 1.0f) * 360.0f, {s, s * 0.65f, s * 0.9f}),
-                rockCol * (0.85f + hash01(i, 3.0f) * 0.25f), true, WorldMaterial::Stone);
-    }
-
-    // Palms with tapered trunks and drooping fronds.
-    MeshData trunk = makeTaperedTrunk(0.28f, 0.12f, 8.5f, 10);
-    MeshData frond = makeFrondMesh(3.8f, 0.55f);
- // 0..1 random (your hash01 can return negative values, so use this one for spreading)
-    auto rnd = [](float a, float b) {
+    auto r01 = [](float a, float b) {   // 0..1 random
         const float s = std::sin(a * 12.9898f + b * 78.233f) * 43758.5453f;
         return s - std::floor(s);
     };
-    for (int i = 0; i < 60; ++i) {
-        const float x = (rnd(i, 11.0f) - 0.5f) * 600.0f;
-        const float z = 4.0f + rnd(i, 12.0f) * 40.0f;
-        // skips palms near cabana
-        if (std::abs(x - 12.0f) < 5.0f && std::abs(z - 8.0f) < 5.0f) continue;
-        const float y = terrain_.heightAt(x, z);
-        const float bend = 8.0f + hash01(i, 4.0f) * 14.0f;
-        addMesh("palm_trunk", trunk, trs({x, y, z}, bend, {1, 1, 1}), palmTrunk, true,
-                WorldMaterial::Bark);
-        const float tipY = y + 8.0f;
-        for (int f = 0; f < 8; ++f) {
-            const float yaw = f * 45.0f + i * 12.0f;
-            const float pitch = -35.0f - hash01(f, i) * 25.0f;
-            addMesh("frond", frond,
-                    trs({x, tipY, z}, yaw, {1, 1, 1}) *
-                        glm::rotate(glm::mat4(1.0f), glm::radians(pitch), {0, 0, 1}),
-                    frondCol, false, WorldMaterial::Hedge);
-        }
-    }
-    // ===== Resort: hotels behind the dunes; loungers, umbrellas and towels on the sand =====
-    auto r01 = [](float a, float b) {   // 0..1 random (hash01 can return negatives)
-        const float s = std::sin(a * 12.9898f + b * 78.233f) * 43758.5453f;
-        return s - std::floor(s);
-    };
-
-    auto addHotel = [&](float hx, float hz, float w, float d, int floors,
-                        const glm::vec3& wall, const glm::vec3& accent) {
-        const float floorH = 3.2f;
-        float ground = -1e9f, low = 1e9f;
-        for (float fx : {-0.5f, 0.0f, 0.5f}) {
-            for (float fz : {-0.5f, 0.0f, 0.5f}) {
-                const float g = terrain_.heightAt(hx + fx * w, hz + fz * d);
-                ground = std::max(ground, g);
-                low = std::min(low, g);
-            }
-        }
-        const float x0 = hx - w * 0.5f, x1 = hx + w * 0.5f;
-        const float z0 = hz - d * 0.5f, z1 = hz + d * 0.5f;   // z0 = ocean-facing front
-        const float base = ground + 0.4f;
-        const float top = base + floors * floorH;
-        const glm::vec3 glass(0.22f, 0.40f, 0.52f);
-        const glm::vec3 trim(0.96f, 0.94f, 0.88f);
-        const glm::vec3 roofGrey(0.55f, 0.55f, 0.57f);
-
-        // Podium reaches down to the lowest ground so the tower never floats over a dune.
-        addBox("hotel_podium", {x0 - 1.0f, low - 1.0f, z0 - 1.0f}, {x1 + 1.0f, base, z1 + 1.0f},
-               trim, true, WorldMaterial::Stone);
-        addBox("hotel_body", {x0, base, z0}, {x1, top, z1}, wall, true, WorldMaterial::Stucco);
-        addBox("hotel_roof", {x0 - 0.4f, top, z0 - 0.4f}, {x1 + 0.4f, top + 0.5f, z1 + 0.4f},
-               trim, true, WorldMaterial::Stone);
-        addBox("hotel_roof_unit", {hx - w * 0.2f, top + 0.5f, hz - d * 0.2f},
-               {hx + w * 0.2f, top + 2.5f, hz + d * 0.2f}, roofGrey, true, WorldMaterial::Plain);
-        addBox("hotel_sign", {hx - w * 0.3f, top + 0.5f, z0 + 0.4f},
-               {hx + w * 0.3f, top + 2.3f, z0 + 0.9f}, accent, true, WorldMaterial::Plain);
-
-        // Vertical pilasters between window bays
-        const int bays = std::max(2, static_cast<int>(w / 6.0f));
-        for (int k = 0; k <= bays; ++k) {
-            const float px = x0 + 0.5f + k * (w - 1.0f) / bays;
-            addBox("hotel_pilaster", {px - 0.2f, base, z0 - 0.1f}, {px + 0.2f, top, z0 + 0.05f},
-                   trim, true, WorldMaterial::Stone);
-        }
-
-        // Ribbon windows on every floor; balcony slab + glass railing from the 2nd floor up
-        for (int f = 0; f < floors; ++f) {
-            const float y0 = base + f * floorH;
-            addBox("hotel_windows", {x0 + 1.0f, y0 + 1.0f, z0 - 0.06f},
-                   {x1 - 1.0f, y0 + 2.4f, z0 + 0.02f}, glass, false, WorldMaterial::Plain);
-            if (f > 0) {
-                addBox("hotel_balcony", {x0 + 0.6f, y0, z0 - 1.3f}, {x1 - 0.6f, y0 + 0.2f, z0},
-                       trim, true, WorldMaterial::Stone);
-                addBox("hotel_rail", {x0 + 0.6f, y0 + 0.2f, z0 - 1.3f},
-                       {x1 - 0.6f, y0 + 1.1f, z0 - 1.2f}, glass, false, WorldMaterial::Plain);
-            }
-        }
-
-        // Entrance: glass door + canopy on two columns
-        addBox("hotel_door", {hx - 1.6f, base, z0 - 0.08f}, {hx + 1.6f, base + 2.8f, z0 + 0.02f},
-               glass, false, WorldMaterial::Plain);
-        addBox("hotel_canopy", {hx - 4.0f, base + 3.0f, z0 - 4.0f}, {hx + 4.0f, base + 3.25f, z0},
-               trim, true, WorldMaterial::Stone);
-        for (float sx : {-3.9f, 3.6f}) {
-            addBox("hotel_column", {hx + sx, base, z0 - 3.9f}, {hx + sx + 0.3f, base + 3.0f, z0 - 3.6f},
-                   trim, true, WorldMaterial::Stone);
-        }
-    };
-
-    const glm::vec3 hotelWalls[] = {{0.93f, 0.90f, 0.82f}, {0.96f, 0.96f, 0.96f},
-                                    {0.88f, 0.78f, 0.62f}, {0.70f, 0.82f, 0.86f},
-                                    {0.95f, 0.80f, 0.70f}};
-    const glm::vec3 hotelAccents[] = {{0.15f, 0.45f, 0.70f}, {0.85f, 0.30f, 0.25f},
-                                      {0.10f, 0.55f, 0.50f}, {0.90f, 0.65f, 0.15f}};
-    for (int i = 0; i < 7; ++i) {
-        const float hx = -280.0f + i * 95.0f + (r01(i, 51.0f) - 0.5f) * 20.0f;
-        const float hz = 56.0f + r01(i, 53.0f) * 6.0f;
-        const float w = 28.0f + r01(i, 54.0f) * 14.0f;
-        const int floors = 5 + static_cast<int>(r01(i, 52.0f) * 6.0f);
-        addHotel(hx, hz, w, 12.0f, floors, hotelWalls[i % 5], hotelAccents[i % 4]);
-    }
     // ---- Loungers, umbrellas and towels on the sand ----
     const glm::vec3 fabrics[] = {{0.95f, 0.95f, 0.95f}, {0.20f, 0.50f, 0.80f}, {0.90f, 0.30f, 0.30f},
                                  {0.95f, 0.80f, 0.25f}, {0.30f, 0.75f, 0.65f}};
@@ -933,6 +856,7 @@ void World::buildBeach() {
         desc_.photoSpots.push_back({"Shore", {0.0f, 0.0f, -6.0f}, 180.0f});
         desc_.photoSpots.push_back({"Pier", {0.0f, 1.2f, -10.0f}, 180.0f});
     }
+    buildBeachV3();
 
        
         buildGrass(std::min(desc_.grassCount, 40000), -300.0f, 300.0f, 70.0f, 130.0f,
@@ -975,6 +899,52 @@ void World::buildForest() {
         desc_.photoSpots.push_back({"Clearing", {0.0f, 0.0f, 0.0f}, 0.0f});
     }
     buildGrass(desc_.grassCount, -35.0f, 35.0f, -35.0f, 35.0f, nullptr);
+}
+
+// Per-frame animation of AnimatedProps (and any particle emitters attached to them).
+void World::updateAnimated(float t) {
+    for (AnimatedProp& p : animated_) {
+        if (p.kind >= 100 && p.kind < 110) {  // hot-air balloons drifting over the Loire valley
+            const int i = p.kind - 100;
+            const float speed = 2.2f + i * 0.4f;
+            const float x = std::fmod(-900.0f + i * 520.0f + t * speed, 1800.0f) - 900.0f;
+            const float z = -120.0f + i * 160.0f + std::sin(t * 0.05f + i) * 40.0f;
+            const float y = 70.0f + i * 25.0f + std::sin(t * 0.21f + i * 2.0f) * 4.0f;
+            p.model = glm::translate(glm::mat4(1.0f), {x, y, z}) *
+                      glm::rotate(glm::mat4(1.0f), t * 0.03f + i, glm::vec3(0, 1, 0)) *
+                      glm::rotate(glm::mat4(1.0f), std::sin(t * 0.4f + i) * 0.02f, glm::vec3(1, 0, 0));
+        } else if (p.kind == 200) {  // ship riding the swell
+            p.model = glm::translate(glm::mat4(1.0f), {-34.0f, 0.12f + std::sin(t * 0.9f) * 0.25f, -95.0f}) *
+                      glm::rotate(glm::mat4(1.0f), glm::radians(-55.0f) + std::sin(t * 0.13f) * 0.05f, glm::vec3(0, 1, 0)) *
+                      glm::rotate(glm::mat4(1.0f), std::sin(t * 0.7f) * 0.05f, glm::vec3(0, 0, 1)) *
+                      glm::rotate(glm::mat4(1.0f), std::sin(t * 0.55f + 1.0f) * 0.025f, glm::vec3(1, 0, 0)) *
+                      glm::scale(glm::mat4(1.0f), glm::vec3(1.45f));
+        } else if (p.kind >= 300 && p.kind < 310) {  // the wandering castle and its legs
+            // paces slowly around the top of its hill
+            const float s = t * 0.025f;
+            const glm::vec3 pos(-70.0f + std::cos(s) * 28.0f, 0.0f, -430.0f + std::sin(s) * 28.0f);
+            const float ground = terrain_.heightAt(pos.x, pos.z);
+            const float step = t * 0.9f;
+            const float bob = std::abs(std::sin(step)) * 1.2f;
+            const float k = 1.9f;  // castle scale
+            const glm::mat4 body = glm::translate(glm::mat4(1.0f), pos + glm::vec3(0.0f, ground + 8.6f * k + bob * k, 0.0f)) *
+                                   glm::rotate(glm::mat4(1.0f), -s - 1.5708f, glm::vec3(0, 1, 0)) *
+                                   glm::rotate(glm::mat4(1.0f), std::sin(step) * 0.04f, glm::vec3(0, 0, 1)) *
+                                   glm::scale(glm::mat4(1.0f), glm::vec3(k));
+            if (p.kind == 300) {
+                p.model = body;
+                // chimney smoke follows the castle
+                size_t k = 0;
+                for (FountainJet& j : jets_)
+                    if (j.ring < 0.0f && k < attachedJetLocal_.size())
+                        j.origin = glm::vec3(body * glm::vec4(attachedJetLocal_[k++], 1.0f));
+            } else {
+                const float side = p.kind == 301 ? 1.0f : -1.0f;
+                p.model = body * glm::translate(glm::mat4(1.0f), {side * 4.0f, 0.0f, 0.0f}) *
+                          glm::rotate(glm::mat4(1.0f), std::sin(step + (side > 0 ? 0.0f : 3.14159f)) * 0.45f, glm::vec3(1, 0, 0));
+            }
+        }
+    }
 }
 
 void World::finishBounds() {

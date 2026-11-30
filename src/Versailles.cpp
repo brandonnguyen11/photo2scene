@@ -291,6 +291,7 @@ void World::buildVersailles() {
     auto paveBox = [&](float x0, float z0, float x1, float z1, float y, const glm::vec3& col,
                        WorldMaterial m, float th = 0.3f) {
         b.add(arch::box({x0, y - th, z0}, {x1, y + 0.03f, z1}), glm::mat4(1.0f), col, matId(m), false);
+        collideBox({x0, y - th, z0}, {x1, y + 0.03f, z1});
     };
 
     // =====================================================================
@@ -428,6 +429,8 @@ void World::buildVersailles() {
                     else arch::urn(b, m, 1.25f, kLimestoneLight, matId(WorldMaterial::Stone), false);
                 }
             }
+            // colliders: façade + building mass (world space; the frame is rotated 180 deg)
+            collideBox({-x1, gy - 1.0f, zFront - (columns ? 2.8f : 0.6f)}, {-x0, gy + yTop + 3.0f, zFront + depth});
             // building mass behind the façade + flat lead roof
             b.add(arch::box({x0, -0.6f, -depth}, {x1, yTop + 0.9f, -0.6f}), F, kLimestone,
                   matId(WorldMaterial::Stone));
@@ -478,6 +481,7 @@ void World::buildVersailles() {
         const float z0 = 67.0f, z1 = 89.0f;
         b.add(arch::sweep(rimProfile(0.0f), rectPathCW(x0, z0, x1, z1, kTerraceY), {0, 1, 0}, true, false),
               glm::mat4(1.0f), kMarble, matId(WorldMaterial::Marble));
+        collideBox({x0 - 0.85f, kTerraceY - 1.0f, z0 - 0.85f}, {x1 + 0.85f, kTerraceY + 0.76f, z1 + 0.85f});
         b.add(arch::box({x0, kTerraceY - 0.5f, z0}, {x1, kTerraceY + 0.04f, z1}), glm::mat4(1.0f), kBasinFloor,
               matId(WorldMaterial::Stone), false);
         WaterBody& w = addWater(rectGrid(x1 - x0, z1 - z0, 84, 44),
@@ -505,6 +509,8 @@ void World::buildVersailles() {
         const float xa = sx * 24.0f, xb = sx * 150.0f;
         b.add(arch::box({std::min(xa, xb), kLatonaY - 0.5f, 58.6f}, {std::max(xa, xb), kTerraceY + 0.02f, 60.0f}),
               glm::mat4(1.0f), kLimestone, matId(WorldMaterial::Rustic));
+        collideBox({std::min(xa, xb), kLatonaY - 0.5f, 58.6f}, {std::max(xa, xb), kTerraceY + 1.1f, 60.0f});
+        collideBox({sx * 24.0f - 1.0f, kLatonaY - 0.5f, 46.0f}, {sx * 24.0f + 1.0f, kTerraceY + 0.9f, 60.0f});
         arch::balustrade(b, {xa, kTerraceY, 59.3f}, {xb, kTerraceY, 59.3f}, 1.05f, kLimestoneLight,
                          matId(WorldMaterial::Stone), 0.32f, 10);
         for (float x = 30.0f; x < 150.0f; x += 20.0f)
@@ -522,6 +528,7 @@ void World::buildVersailles() {
         const float yTop = kLatonaY + (i + 1) * 0.25f;
         b.add(arch::box({-23.0f, kLatonaY - 0.6f, z0}, {23.0f, yTop, z0 + 0.875f}), glm::mat4(1.0f), kPaving,
               matId(WorldMaterial::Stone));
+        collideBox({-23.0f, kLatonaY - 0.6f, z0}, {23.0f, yTop, z0 + 0.875f});
     }
 
     // =====================================================================
@@ -532,6 +539,7 @@ void World::buildVersailles() {
         const glm::vec3 c(0.0f, kLatonaY, 22.0f);
         const float R = 15.0f;
         b.add(arch::lathe(rimProfile(R), 160, nullptr, false, false), T(c), kMarble, matId(WorldMaterial::Marble));
+        collideCyl(c.x, c.z, R + 0.85f, c.y - 1.0f, c.y + 0.76f);
         b.add(makeDiscMesh(R, 4, 96), T(c + glm::vec3(0, 0.02f, 0)), kBasinFloor, matId(WorldMaterial::Stone), false);
         addWater(makeDiscMesh(R, 48, 160), T(c + glm::vec3(0, 0.58f, 0)), kLatonaY + 0.58f, 0.08f,
                  {0.02f, 0.06f, 0.07f}, {0.06f, 0.13f, 0.13f}, 0.12f);
@@ -635,6 +643,7 @@ void World::buildVersailles() {
         for (float z = -190.0f; z < -25.0f; z += 16.0f, ++k) {
             const float x = sx * 20.8f;
             const float y = groundAt(x, z);
+            collideCyl(x, z, 0.8f, y - 0.5f, y + 2.5f);
             if (k % 2 == 0) arch::statue(b, T({x, y, z}) * Ry(sx * -90.0f), 2.2f, kMarble, matId(WorldMaterial::Marble),
                                          z * 0.37f + sx, true);
             else {
@@ -652,6 +661,7 @@ void World::buildVersailles() {
             const float x = sx * 34.0f;
             arch::tree(b, {x, groundAt(x, z) - 0.1f, z}, 12.0f, 3.4f, z * 0.13f + sx, {0.15f, 0.28f, 0.10f},
                        {0.30f, 0.24f, 0.18f}, true);
+            collideCyl(x, z, 0.5f, groundAt(x, z) - 1.0f, groundAt(x, z) + 4.0f);
         }
         for (float z0 = -200.0f; z0 < -24.0f; z0 += 58.0f) {
             const float z1 = std::min(z0 + 50.0f, -24.0f);
@@ -659,6 +669,7 @@ void World::buildVersailles() {
             std::vector<glm::vec3> wall;
             for (float z = z0; z <= z1; z += 5.0f) wall.push_back({x, groundAt(x, z) - 0.3f, z});
             arch::hedge(b, wall, 1.8f, 7.5f, kYew);
+            collideBox({x - 0.9f, groundAt(x, z0) - 1.0f, z0}, {x + 0.9f, groundAt(x, z1) + 7.5f, z1});
             // Bosquet groves: a clipped massif enclosed by palisades on every side, with the
             // tree crowns rooted into it (nothing floats), separated by gravel allées.
             for (int blk = 0; blk < 2; ++blk) {
@@ -669,6 +680,7 @@ void World::buildVersailles() {
                 paveBox(lo - 4.0f, z0 - 4.0f, hi + 4.0f, z1 + 4.0f, gy, kGravel, WorldMaterial::Gravel, 1.2f);
                 std::vector<glm::vec3> ring = rectPathCW(lo, z0, hi, z1, gy - 0.2f);
                 arch::hedge(b, ring, 1.6f, 7.0f, kYew, matId(WorldMaterial::Hedge), true);
+                collideBox({lo - 0.8f, gy - 1.0f, z0 - 0.8f}, {hi + 0.8f, gy + 7.0f, z1 + 0.8f});
                 b.add(arch::box({lo + 0.6f, gy - 0.3f, z0 + 0.6f}, {hi - 0.6f, gy + 6.2f, z1 - 0.6f}), glm::mat4(1.0f),
                       kYew * 0.9f, matId(WorldMaterial::Hedge));
                 for (float cz = z0 + 4.5f; cz < z1 - 2.0f; cz += 7.5f)
@@ -695,6 +707,7 @@ void World::buildVersailles() {
         {
             const glm::vec3 c(sx * 38.0f, kLatonaY, -8.0f);
             b.add(arch::lathe(rimProfile(5.5f), 96, nullptr, false, false), T(c), kMarble, matId(WorldMaterial::Marble));
+            collideCyl(c.x, c.z, 6.35f, c.y - 1.0f, c.y + 0.76f);
             b.add(makeDiscMesh(5.5f, 3, 48), T(c + glm::vec3(0, 0.02f, 0)), kBasinFloor, matId(WorldMaterial::Stone), false);
             addWater(makeDiscMesh(5.5f, 20, 72), T(c + glm::vec3(0, 0.58f, 0)), kLatonaY + 0.58f, 0.08f,
                      {0.02f, 0.06f, 0.07f}, {0.06f, 0.13f, 0.13f}, 0.12f);
@@ -718,6 +731,7 @@ void World::buildVersailles() {
         const float rx = 40.0f, rz = 27.0f;
         b.add(arch::lathe(rimProfile(rx), 192, nullptr, false, false), T(c) * S({1.0f, 1.0f, rz / rx}), kMarble,
               matId(WorldMaterial::Marble));
+        collideEllipse({c.x, c.z}, {rx + 0.85f, rz + 0.85f}, c.y - 1.0f, c.y + 0.76f);
         b.add(ellipseDisc(rx, rz, 4, 96), T(c + glm::vec3(0, 0.02f, 0)), kBasinFloor, matId(WorldMaterial::Stone), false);
         addWater(ellipseDisc(rx, rz, 60, 192), T(c + glm::vec3(0, 0.58f, 0)), 0.58f, 0.1f, {0.03f, 0.10f, 0.13f},
                  {0.12f, 0.26f, 0.26f}, 0.1f);
@@ -824,6 +838,10 @@ void World::buildVersailles() {
                 inst[sp].push_back(fi);
             }
         forest_.upload(species, inst, 96.0f);
+        for (const auto& list : inst)
+            for (const ForestInstance& fi : list)
+                if (std::abs(fi.posScale.x) < 700.0f && std::abs(fi.posScale.z) < 900.0f)
+                    collideCyl(fi.posScale.x, fi.posScale.z, 0.45f * fi.posScale.w, fi.posScale.y, fi.posScale.y + 4.0f);
     }
 
     // =====================================================================
@@ -859,6 +877,10 @@ void World::buildVersailles() {
                     const glm::vec3 wc = walls[static_cast<int>(U(rng) * 4.99f)];
                     b.add(arch::box({-w * 0.5f, -0.5f, -d * 0.5f}, {w * 0.5f, hgt, d * 0.5f}), m, wc,
                           matId(WorldMaterial::Stucco));
+                    {
+                        const float ex = alongX ? w * 0.5f : d * 0.5f, ez = alongX ? d * 0.5f : w * 0.5f;
+                        collideBox({hx - ex, gy - 1.0f, hz - ez}, {hx + ex, gy + hgt + 3.0f, hz + ez});
+                    }
                     b.add(gableRoof(w + 0.6f, d + 0.6f, 2.5f + U(rng) * 1.5f), m * T({0.0f, hgt, 0.0f}),
                           U(rng) < 0.7f ? slate : tiles, matId(WorldMaterial::Slate));
                     // window rows (lit from inside at night)

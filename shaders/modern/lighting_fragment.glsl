@@ -46,6 +46,20 @@ uniform bool uAOOn;
 uniform bool uContactShadows;
 uniform bool uCloudShadows;
 uniform int uDebugView;
+uniform float uCausticLevel;
+
+// Animated caustics: light focused by the waves onto the sea floor (two drifting Voronoi
+// layers, min-combined, sharpened), fading with depth.
+float caustics(vec3 P) {
+    float depth = uCausticLevel - P.y;
+    if (depth <= 0.0) return 1.0;
+    vec2 p = P.xz * 0.9;
+    float a = worley2(p + vec2(uTime * 0.25, uTime * 0.11)).x;
+    float b = worley2(p * 1.3 + vec2(-uTime * 0.17, uTime * 0.21) + 7.0).x;
+    float c = pow(1.0 - min(a, b), 7.0) * 1.8;
+    float fade = exp(-depth * 0.35) * smoothstep(0.0, 0.25, depth);
+    return 1.0 + c * fade - 0.25 * fade;
+}
 
 float contactShadow(vec3 P, vec3 L, float viewDepth, float noise) {
     // March 12 steps toward the light in world space, test against the depth buffer.
@@ -149,6 +163,7 @@ void main() {
         float sh = shadowCSM(P, N, max(abs(NoL), 0.05), viewDepth, noise);
         if (uContactShadows && sh > 0.02 && viewDepth < 60.0) sh *= contactShadow(P, L, viewDepth, noise);
         if (uCloudShadows) sh *= cloudShadow(P, L);
+        sh *= caustics(P);
         shadowVis = sh;
         cascadeDbg = cascadeFor(viewDepth);
         vec3 spec;

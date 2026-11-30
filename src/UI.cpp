@@ -303,7 +303,7 @@ void App::drawWorldSection() {
                "photo-depth demo scene.");
 
     static const char* kWorlds[] = {"versailles", "royal_garden", "beach", "forest"};
-    static const char* kNames[] = {"Versailles (high-poly)", "Royal Garden (v2)", "Beach", "Forest"};
+    static const char* kNames[] = {"Versailles", "Royal Garden (Loire Valley)", "Tropical Beach", "Forest"};
     int idx = 0;
     for (int i = 0; i < 4; ++i)
         if (currentWorldId_ == kWorlds[i]) idx = i;
@@ -453,6 +453,7 @@ void App::drawGraphicsSection() {
     ImGui::Text("World %.2fM tris | drawn %.2fM | shadow %.2fM | %d lights",
                 world_.triangleCount() / 1e6, st.trianglesMain / 1e6, st.trianglesShadow / 1e6, st.pointLights);
 
+    if (ImGui::Button("Walk through the scene  (G)", ImVec2(-1, 0))) toggleWalkMode();
     if (ImGui::Button("Drone camera + polaroid mode  (F)", ImVec2(-1, 0))) togglePhotoMode();
     helpMarker("Fly a camera drone through the scene. Stop moving and it stabilizes and autofocuses "
                "(depth of field); click to shoot, then watch the instant print eject and develop.");

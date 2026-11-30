@@ -9,6 +9,7 @@
 #include "Image.h"
 #include "Lighting.h"
 #include "PhotoMode.h"
+#include "WalkMode.h"
 #include "Reconstruction.h"
 #include "Renderer.h"
 #include "Scene.h"
@@ -50,7 +51,9 @@ struct AppOptions {
     bool hasCam = false;              // --cam tx,ty,tz,yawDeg,pitchDeg,dist
     float cam[6] = {0, 0, 0, 0, 0, 10};
     int warmupFrames = 8;
-    float photoDemo = -2.0f;          // --photo D: enter drone mode (D<0 HUD only; 0..1 print development)
+    float photoDemo = -2.0f;
+    bool walk = false;
+    bool walkForward = false;         // --walkfwd: scripted sprint forward (collision test)                // --walk: start in first-person walk mode          // --photo D: enter drone mode (D<0 HUD only; 0..1 print development)
 };
 
 class App {
@@ -110,7 +113,9 @@ private:
     LightingSystem lighting_;
     DepthEstimator depthEstimator_;
     PhotoMode photoMode_;
+    WalkMode walkMode_;
     void togglePhotoMode();
+    void toggleWalkMode();
     bool immersiveMode_ = true;
     std::string currentWorldId_ = "versailles";
     bool showPhotoInWorld_ = true;  // drop/load should appear in the world

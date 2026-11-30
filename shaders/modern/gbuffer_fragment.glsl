@@ -65,7 +65,8 @@ void main() {
         s.flag = FLAG_PHOTO;
         s.ao = 1.0;
     } else {
-        if (!gl_FrontFacing) N = -N;  // legacy meshes with inward winding stay lit
+        // legacy meshes with inward winding stay lit; leaf cards keep their outward-bent normal
+        if (!gl_FrontFacing && vMaterial != M_FOLIAGE) N = -N;
         s = evalMaterial(vMaterial, srgbToLinear(vColor), vWorldPos, N, uNight);
         if (uTerrainSplat) terrainZones(s, vWorldPos, vUV);
     }

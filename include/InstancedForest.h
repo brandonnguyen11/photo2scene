@@ -23,6 +23,8 @@ struct ForestInstance {
 struct ForestSpecies {
     BatchData lod0;
     BatchData lod1;
+    BatchData lod2;  // optional far silhouette (falls back to lod1)
+    float lodScale = 1.0f;  // multiplies the LOD distances (small plants switch sooner)
 };
 
 class InstancedForest {
@@ -36,8 +38,10 @@ public:
                 const std::vector<std::vector<ForestInstance>>& instances, float cellSize = 96.0f);
     void destroy();
 
-    // Returns triangles drawn. lodDistance <= 0 forces LOD1.
-    size_t draw(const Frustum& f, const glm::vec3& eye, float lodDistance) const;
+    // Returns triangles drawn. LOD0 within lod0Distance, LOD1 within lod1Distance, else LOD2.
+    // lod0Distance <= 0 skips LOD0 (shadow passes).
+    size_t draw(const Frustum& f, const glm::vec3& eye, float lod0Distance, float lod1Distance = 1e9f,
+                bool shadowPass = false) const;
     bool valid() const { return !species_.empty(); }
     size_t instanceCount() const { return instances_; }
 
@@ -51,8 +55,9 @@ private:
         uint32_t first = 0, count = 0;
     };
     struct SpeciesGpu {
-        Lod lod[2];
+        Lod lod[3];
         std::vector<Chunk> chunks;
+        float lodScale = 1.0f;
     };
     void bindInstances(uint32_t first) const;
 

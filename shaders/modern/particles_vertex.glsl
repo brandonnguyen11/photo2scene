@@ -13,6 +13,7 @@ uniform float uSpread;      // radians of cone spread
 uniform float uSize;
 uniform float uRing;        // >0: particles launched from a ring of this radius
 uniform int uCount;
+uniform float uGravity;
 
 out vec2 vCorner;
 out float vAlpha;
@@ -29,8 +30,8 @@ void main() {
     float fid = float(id);
     float speed = length(uVelocity);
     vec3 dir = uVelocity / max(speed, 1e-4);
-    const float g = 9.81;
-    float life = max(2.0 * speed * max(dir.y, 0.2) / g, 0.3) * 1.05;
+    float g = uGravity;
+    float life = g > 0.5 ? max(2.0 * speed * max(dir.y, 0.2) / g, 0.3) * 1.05 : 9.0;
     float age01 = fract(uTime / life + hash(fid * 1.37));
     float age = age01 * life;
 
@@ -47,7 +48,7 @@ void main() {
         origin += vec3(cos(ra), 0.0, sin(ra)) * uRing;
     }
     vec3 p = origin + d * sp * age + vec3(0.0, -0.5 * g * age * age, 0.0);
-    float size = uSize * (0.5 + 1.6 * age01) * (0.7 + 0.6 * hash(fid * 2.1));
+    float size = uSize * (0.5 + (g > 0.5 ? 1.6 : 6.0) * age01) * (0.7 + 0.6 * hash(fid * 2.1));
     vec3 world = p + (uCamRight * c.x + uCamUp * c.y) * size;
 
     vCorner = c;

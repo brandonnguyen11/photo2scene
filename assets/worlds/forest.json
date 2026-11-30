@@ -1,24 +1,28 @@
 {
   "id": "forest",
-  "name": "Forest Clearing",
+  "name": "Forest",
   "builder": "forest",
   "terrain": {
-    "type": "hills",
-    "size": 140,
-    "resolution": 160,
-    "maxHeight": 5,
-    "baseColor": [0.22, 0.36, 0.16]
+    "type": "custom",
+    "size": 3000,
+    "resolution": 1024,
+    "maxHeight": 200,
+    "baseColor": [
+      0.24,
+      0.36,
+      0.14
+    ]
   },
   "lighting": {
-    "timeOfDay": 9.0,
-    "latitude": 45.0,
+    "timeOfDay": 15.5,
+    "latitude": 46.0,
     "turbidity": 2.4,
-    "wind": 0.35,
-    "fog": 0.02,
-    "cloudCover": 0.4
+    "wind": 0.4,
+    "fog": 0.0025,
+    "cloudCover": 0.35,
+    "northYaw": 0.0
   },
-  "grassCount": 80000,
-  "photoSpots": [
-    { "name": "Clearing", "position": [0.0, 0.0, 0.0], "facingYawDeg": 0.0 }
-  ]
+  "grassCount": 90000,
+  "grassFar": 60,
+  "photoSpots": []
 }

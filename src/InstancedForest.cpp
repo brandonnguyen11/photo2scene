@@ -76,6 +76,10 @@ void InstancedForest::upload(const std::vector<ForestSpecies>& species,
                   species_[s].lod[0].count);
         uploadLod(species[s].lod1, instVbo_, species_[s].lod[1].vao, species_[s].lod[1].vbo, species_[s].lod[1].ibo,
                   species_[s].lod[1].count);
+        species_[s].lodScale = species[s].lodScale;
+        const BatchData& far = species[s].lod2.empty() ? species[s].lod1 : species[s].lod2;
+        uploadLod(far, instVbo_, species_[s].lod[2].vao, species_[s].lod[2].vbo, species_[s].lod[2].ibo,
+                  species_[s].lod[2].count);
     }
     instances_ = all.size();
 }
@@ -102,10 +106,12 @@ void InstancedForest::bindInstances(uint32_t first) const {
                           reinterpret_cast<void*>(base + sizeof(glm::vec4)));
 }
 
-size_t InstancedForest::draw(const Frustum& f, const glm::vec3& eye, float lodDistance) const {
+size_t InstancedForest::draw(const Frustum& f, const glm::vec3& eye, float lod0Distance, float lod1Distance,
+                             bool shadowPass) const {
     size_t tris = 0;
     for (const SpeciesGpu& s : species_) {
-        for (int pass = 0; pass < 2; ++pass) {
+        if (shadowPass && s.lodScale < 0.5f) continue;  // small plants don't cast cascade shadows
+        for (int pass = 0; pass < 3; ++pass) {
             const Lod& lod = s.lod[pass];
             if (!lod.vao || lod.count == 0) continue;
             bool bound = false;
@@ -114,8 +120,10 @@ size_t InstancedForest::draw(const Frustum& f, const glm::vec3& eye, float lodDi
                 const glm::vec3 center = 0.5f * (c.mn + c.mx);
                 const float dx = std::max(std::abs(eye.x - center.x) - 0.5f * (c.mx.x - c.mn.x), 0.0f);
                 const float dz = std::max(std::abs(eye.z - center.z) - 0.5f * (c.mx.z - c.mn.z), 0.0f);
-                const bool nearChunk = lodDistance > 0.0f && dx * dx + dz * dz < lodDistance * lodDistance;
-                if ((pass == 0) != nearChunk) continue;
+                const float d2 = dx * dx + dz * dz;
+                const float l0 = lod0Distance * s.lodScale, l1 = lod1Distance * s.lodScale;
+                const int want = (lod0Distance > 0.0f && d2 < l0 * l0) ? 0 : (d2 < l1 * l1 ? 1 : 2);
+                if (want != pass) continue;
                 if (!bound) {
                     glBindVertexArray(lod.vao);
                     bound = true;

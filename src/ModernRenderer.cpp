@@ -641,9 +641,16 @@ void ModernRenderer::render(const World& world, const Scene* photoScene, bool sh
                 forestShadow_.setMat4("uViewProj", cascadeMat_[c]);
                 forestShadow_.setFloat("uTime", time);
                 forestShadow_.setFloat("uWind", world.windStrength());
-                stats.trianglesShadow += world.forest().draw(fr, eye, c == 0 ? 60.0f : 0.0f);
+                stats.trianglesShadow += world.forest().draw(fr, eye, c == 0 ? 40.0f : 0.0f, c <= 1 ? 1e9f : 0.0f, true);
                 shadow_.use();
             }
+            for (const AnimatedProp& ap : world.animated()) {
+                const glm::vec3 c(ap.model * glm::vec4(ap.localCenter, 1.0f));
+                if (!fr.intersects(c - glm::vec3(ap.radius), c + glm::vec3(ap.radius))) continue;
+                shadow_.setMat4("uModel", ap.model);
+                stats.trianglesShadow += ap.batch.drawAll();
+            }
+            shadow_.setMat4("uModel", glm::mat4(1.0f));
             if (showPhoto && photoScene && photoScene->hasReconstruction()) {
                 shadow_.setMat4("uModel", photoScene->photo().model);
                 photoScene->photo().mesh.draw();
@@ -701,9 +708,19 @@ void ModernRenderer::render(const World& world, const Scene* photoScene, bool sh
         forestG_.setBool("uUseTexture", false);
         forestG_.setBool("uUsePhotoNormal", false);
         forestG_.setBool("uTerrainSplat", false);
-        stats.trianglesMain += world.forest().draw(camFrustum, eye, gs.treeLodDistance * gs.grassDistanceScale);
+        stats.trianglesMain += world.forest().draw(camFrustum, eye, gs.treeLodDistance * gs.grassDistanceScale,
+                                                   gs.treeLodDistance * gs.grassDistanceScale * 3.0f);
         gbuffer_.use();
     }
+    for (const AnimatedProp& ap : world.animated()) {
+        const glm::vec3 c(ap.model * glm::vec4(ap.localCenter, 1.0f));
+        if (!camFrustum.intersects(c - glm::vec3(ap.radius), c + glm::vec3(ap.radius))) continue;
+        gbuffer_.setMat4("uModel", ap.model);
+        gbuffer_.setMat3("uNormalMatrix", glm::transpose(glm::inverse(glm::mat3(ap.model))));
+        stats.trianglesMain += ap.batch.drawAll();
+    }
+    gbuffer_.setMat4("uModel", glm::mat4(1.0f));
+    gbuffer_.setMat3("uNormalMatrix", glm::mat3(1.0f));
     if (showPhoto && photoScene && photoScene->hasReconstruction()) {
         const SceneObject& photo = photoScene->photo();
         gbuffer_.setMat4("uModel", photo.model);
@@ -826,6 +843,7 @@ void ModernRenderer::render(const World& world, const Scene* photoScene, bool sh
     lighting_.setBool("uAOOn", gs.ao);
     lighting_.setBool("uContactShadows", gs.contactShadows);
     lighting_.setBool("uCloudShadows", gs.cloudShadows);
+    lighting_.setFloat("uCausticLevel", world.causticLevel());
     lighting_.setInt("uDebugView", gs.debugView >= 1 && gs.debugView <= 7 ? gs.debugView : 0);
     drawFullscreen();
     glBindSampler(9, 0);
@@ -947,13 +965,16 @@ void ModernRenderer::render(const World& world, const Scene* photoScene, bool sh
         particles_.setVec3("uAmbient", amb);
         glBindVertexArray(emptyVao_);
         for (const FountainJet& j : world.jets()) {
-            if (!camFrustum.intersects(j.origin - glm::vec3(12.0f), j.origin + glm::vec3(12.0f, 30.0f, 12.0f))) continue;
+            if (!camFrustum.intersects(j.origin - glm::vec3(20.0f), j.origin + glm::vec3(20.0f, 60.0f, 20.0f))) continue;
             particles_.setVec3("uOrigin", j.origin);
             particles_.setVec3("uVelocity", j.velocity);
             particles_.setFloat("uSpread", j.spread);
             particles_.setFloat("uSize", j.size);
             particles_.setFloat("uRing", j.ring);
             particles_.setVec3("uViewDir", glm::normalize(j.origin - eye));
+            particles_.setFloat("uGravity", j.gravity);
+            particles_.setVec3("uTint", j.tint);
+            particles_.setFloat("uOpacity", j.opacity);
             glDrawArraysInstanced(GL_TRIANGLES, 0, 6, j.count);
         }
         glBindVertexArray(0);
