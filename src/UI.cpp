@@ -243,6 +243,18 @@ void App::drawReconstructionSection() {
     ImGui::EndDisabled();
     ImGui::SliderFloat("Height in world", &photoHeightM_, 0.2f, 8.0f, "%.2f m");
     if (ImGui::IsItemDeactivatedAfterEdit()) commit = true;
+    if (immersiveMode_ && scene_.hasReconstruction()) {
+        if (ImGui::Button(placeMode_ ? "Done placing (M)" : "Move subject (M)")) togglePlaceMode();
+        helpMarker("Drag the subject anywhere in the scene (ground, decks, terraces, steps), turn it with "
+                   "the wheel and resize it with Shift+wheel. Then press F to frame a photo with the drone.");
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!customPlace_);
+        if (ImGui::Button("Back to photo spot")) {
+            customPlace_ = false;
+            placePhotoInWorld();
+        }
+        ImGui::EndDisabled();
+    }
 
     if (ImGui::Button("Rebuild mesh")) commit = true;
     if (commit) rebuildRequested_ = true;

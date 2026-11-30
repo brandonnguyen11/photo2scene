@@ -897,7 +897,7 @@ void World::buildLoireGarden() {
         }
     }
 
-    forest_.upload(species, inst, 64.0f);
+    uploadForest(species, inst, 64.0f);
     for (size_t sp : {static_cast<size_t>(spOak), static_cast<size_t>(spBeech), static_cast<size_t>(spPoplar)})
         for (const ForestInstance& fi : inst[sp]) collideCyl(fi.posScale.x, fi.posScale.z, 0.45f * fi.posScale.w, fi.posScale.y, fi.posScale.y + 4.0f);
 

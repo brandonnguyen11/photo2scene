@@ -149,6 +149,11 @@ bool World::loadFromDesc(const WorldDesc& desc, std::string* error) {
     }
     terrainGpu_.upload(terrain_.mesh());
 
+    builder_.onSolid = [this](const glm::vec3& mn, const glm::vec3& mx, int m) { autoCollider(mn, mx, m); };
+    struct HookReset {  // the hook captures `this`; never leave it installed
+        BatchBuilder& b;
+        ~HookReset() { b.onSolid = nullptr; }
+    } hookReset{builder_};
     if (desc.builder == "beach") {
         buildBeach();
     } else if (desc.builder == "forest") {
@@ -224,6 +229,85 @@ void World::addAnimatedProp(const BatchData& data, int kind, const glm::vec3& lo
     p.localCenter = localCenter;
     p.radius = radius;
     animated_.push_back(std::move(p));
+}
+
+void World::autoCollider(const glm::vec3& mn, const glm::vec3& mx, int material) {
+    using M = WorldMaterial;
+    switch (static_cast<M>(material)) {  // things you can stand behind but not inside
+        case M::Stone: case M::Wood: case M::Stucco: case M::Marble: case M::Gold: case M::Slate:
+        case M::Bronze: case M::Rustic: case M::PaintedWood: case M::Brick: case M::Terracotta:
+        case M::Rock: case M::MossyRock:
+            break;
+        default:  // grass, gravel, hedges, sand, water, bark/foliage (canopies), glass, flowers, iron
+            return;
+    }
+    const glm::vec3 e = mx - mn;
+    const float big = std::max(e.x, e.z), small = std::min(e.x, e.z);
+    if (e.y < 0.15f || big < 0.08f) return;  // flat paving/planks (already walkable) and specks
+    if (big > 16.0f) return;  // long sweeps (pool rims, facades) have hand-placed colliders
+    if (big < 1.35f * std::max(small, 1e-3f)) {  // round-ish: urn, statue, fountain tier, boulder
+        collision_.addEllipse({0.5f * (mn.x + mx.x), 0.5f * (mn.z + mx.z)}, 0.45f * glm::vec2(e.x, e.z), mn.y, mx.y);
+    } else {
+        const glm::vec3 c = 0.5f * (mn + mx), h = 0.475f * e;
+        collision_.addBox({c.x - h.x, mn.y, c.z - h.z}, {c.x + h.x, mx.y, c.z + h.z});
+    }
+}
+
+void World::uploadForest(const std::vector<ForestSpecies>& species,
+                         const std::vector<std::vector<ForestInstance>>& inst, float cellSize) {
+    forest_.upload(species, inst, cellSize);
+    for (size_t s = 0; s < species.size() && s < inst.size(); ++s) {
+        const std::vector<WorldVertex>& V = species[s].lod0.vertices;
+        if (V.empty() || inst[s].empty()) continue;
+        float y0 = 1e30f, y1 = -1e30f;
+        for (const WorldVertex& v : V) {
+            y0 = std::min(y0, v.position.y);
+            y1 = std::max(y1, v.position.y);
+        }
+        const float H = y1 - y0;
+        // Footprint of the lowest part: a trunk, a rock's body, a bush (not a tree's canopy).
+        const float cut = y0 + std::max(std::min(0.3f * H, 1.2f), 0.05f);
+        float r2 = 0.0f;
+        for (const WorldVertex& v : V)
+            if (v.position.y <= cut) r2 = std::max(r2, v.position.x * v.position.x + v.position.z * v.position.z);
+        const float rBase = std::sqrt(r2);
+        if (rBase < 1e-3f) continue;
+        for (const ForestInstance& fi : inst[s]) {
+            const float sc = fi.posScale.w, hs = sc * fi.params.z;
+            if (H * hs < 0.6f || rBase * sc < 0.08f) continue;
+            collision_.addCylinder({fi.posScale.x, fi.posScale.z}, rBase * sc * 0.85f, fi.posScale.y + y0 * hs,
+                                   fi.posScale.y + y1 * hs);
+        }
+    }
+}
+
+std::vector<std::pair<glm::vec3, glm::vec3>> World::landingSteps(float xc, float endZ, float halfW, float deckTop,
+                                                                float dirZ) const {
+    std::vector<std::pair<glm::vec3, glm::vec3>> out;
+    constexpr float kRise = 0.17f, kTread = 0.32f;
+    auto ground = [&](float z) {  // highest terrain across the deck's width
+        return std::max({terrain_.heightAt(xc - halfW, z), terrain_.heightAt(xc, z), terrain_.heightAt(xc + halfW, z)});
+    };
+    const float g0 = ground(endZ + dirZ * 0.3f);
+    if (deckTop - g0 > 0.3f) {  // deck above the beach: flight down onto the sand
+        float top = deckTop - kRise, z = endZ;
+        for (int i = 0; i < 24; ++i) {
+            const float zb = z + dirZ * kTread;
+            if (top <= ground(0.5f * (z + zb)) + 0.06f) break;
+            out.push_back({{xc - halfW, std::min(top - 0.55f, ground(z) - 0.3f), std::min(z, zb)},
+                           {xc + halfW, top, std::max(z, zb)}});
+            z = zb;
+            top -= kRise;
+        }
+    } else if (g0 - deckTop > 0.3f) {  // bank above the deck: flight up, built on the deck's end
+        const int n = static_cast<int>(std::ceil((g0 - deckTop) / kRise));
+        for (int i = 1; i <= n; ++i) {
+            const float za = endZ - dirZ * (n - i + 1) * kTread, zb = endZ - dirZ * (n - i) * kTread;
+            out.push_back({{xc - halfW, deckTop - 0.05f, std::min(za, zb)},
+                           {xc + halfW, std::min(deckTop + i * kRise, g0 + 0.02f), std::max(za, zb)}});
+        }
+    }
+    return out;
 }
 
 bool World::waterTooDeep(float x, float z, float groundY, float maxDepth) const {
@@ -755,6 +839,11 @@ void World::buildBeach() {
         addBox("plank", {-2.0f, pierY, z0}, {2.0f, pierY + 0.1f, z0 + 1.0f}, wood, true,
                WorldMaterial::Wood);
     }
+    // One continuous walkable platform under the planks: the 15 cm gaps between them would
+    // otherwise read as "deep water" to walk mode and stop you after the first plank.
+    collision_.addBox({-2.0f, pierY - 0.3f, -18.0f}, {2.0f, pierY + 0.1f, -18.0f + 21 * 1.15f + 1.0f});
+    for (const auto& s : landingSteps(0.0f, -18.0f + 21 * 1.15f + 1.0f, 2.0f, pierY + 0.1f, 1.0f))
+        addBox("pier_step", s.first, s.second, wood, true, WorldMaterial::Wood);
     // Side stringers
     addBox("stringer_l", {-2.15f, pierY - 0.25f, -18.0f}, {-1.95f, pierY, 7.0f}, woodDark, true,
            WorldMaterial::Wood);

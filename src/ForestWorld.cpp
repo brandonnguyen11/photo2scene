@@ -398,12 +398,21 @@ void World::buildForestV3() {
         jets_.push_back(smoke);
         lights_.push_back({glm::vec3(M * glm::vec4(0.0f, 1.8f, 3.6f, 1.0f)), {1.0f, 0.7f, 0.4f}, 10.0f, 10.0f, true});
         // dock + canoe
-        const glm::vec3 d0(c.x, kLakeLevel + 0.45f, c.z - 6.0f);
+        // The dock starts where the bank comes down to deck height (so it meets the ground flush,
+        // no buried planks or steps) and reaches out over the water.
+        float dz0 = c.z - 3.0f;
+        while (dz0 > c.z - 30.0f && forestWorldHeight(c.x, dz0) > kLakeLevel + 0.45f) dz0 -= 0.25f;
+        const glm::vec3 d0(c.x, kLakeLevel + 0.45f, dz0 + 0.6f);
         for (int i = 0; i < 14; ++i) {
             const float z = d0.z - i * 0.9f;
             b.add(arch::box({d0.x - 1.2f, d0.y, z - 0.42f}, {d0.x + 1.2f, d0.y + 0.08f, z + 0.42f}), glm::mat4(1.0f),
                   {0.50f, 0.38f, 0.26f}, matId(WorldMaterial::Wood));
             collideBox({d0.x - 1.2f, d0.y - 0.5f, z - 0.45f}, {d0.x + 1.2f, d0.y + 0.08f, z + 0.45f});
+        }
+        collideBox({d0.x - 1.2f, d0.y - 0.5f, d0.z - 13 * 0.9f - 0.45f}, {d0.x + 1.2f, d0.y + 0.08f, d0.z + 0.45f});
+        for (const auto& s : landingSteps(d0.x, d0.z + 0.45f, 1.2f, d0.y + 0.08f, 1.0f)) {
+            b.add(arch::box(s.first, s.second), glm::mat4(1.0f), {0.50f, 0.38f, 0.26f}, matId(WorldMaterial::Wood));
+            collideBox(s.first, s.second);
         }
         for (int i = 0; i < 4; ++i)
             for (float sx : {-1.1f, 1.1f})
@@ -510,7 +519,7 @@ void World::buildForestV3() {
         }
     }
 
-    forest_.upload(species, inst, 80.0f);
+    uploadForest(species, inst, 80.0f);
     for (int sp : {spOak, spOak2, spBeech, spBirch, spSpruce, spSpruce2})
         for (const ForestInstance& fi : inst[sp]) {
             const float x = fi.posScale.x, z = fi.posScale.z;

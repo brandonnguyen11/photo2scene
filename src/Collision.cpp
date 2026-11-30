@@ -68,6 +68,8 @@ static bool containsPoint(const ColliderShape& s, float x, float z, float pad) {
 float CollisionWorld::groundHeight(float x, float z, float feetY, float step, float terrainY) const {
     float g = terrainY;
     forNearby(x, z, 0.0f, [&](const ColliderShape& s) {
+        // Rails, pickets and balusters (< 25 cm across) are never somewhere to stand.
+        if (s.kind == ColliderShape::Box && std::min(s.mx.x - s.mn.x, s.mx.z - s.mn.z) < 0.25f) return;
         if (s.mx.y <= feetY + step && s.mx.y > g && containsPoint(s, x, z, 0.0f)) g = s.mx.y;
     });
     return g;

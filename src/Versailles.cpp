@@ -844,7 +844,7 @@ void World::buildVersailles() {
                 fi.params = {U(rng) * 6.2831f, 0.8f + 0.4f * U(rng), 0.85f + 0.3f * U(rng), 0.0f};
                 inst[sp].push_back(fi);
             }
-        forest_.upload(species, inst, 96.0f);
+        uploadForest(species, inst, 96.0f);
         for (const auto& list : inst)
             for (const ForestInstance& fi : list)
                 if (std::abs(fi.posScale.x) < 700.0f && std::abs(fi.posScale.z) < 900.0f)

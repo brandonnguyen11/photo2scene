@@ -38,6 +38,11 @@ int main(int argc, char** argv) {
         else if (arg == "--frames") options.warmupFrames = std::stoi(next());
         else if (arg == "--photo") options.photoDemo = std::stof(next());
         else if (arg == "--walk") options.walk = true;
+        else if (arg == "--pickcenter") options.pickCenter = true;
+        else if (arg == "--place") {
+            const std::string s = next();
+            options.hasPlace = std::sscanf(s.c_str(), "%f,%f,%f", &options.place[0], &options.place[1], &options.place[2]) == 3;
+        }
         else if (arg == "--walkfwd") options.walk = options.walkForward = true;
         else if (arg == "--cam") {
             const std::string s = next();
@@ -50,7 +55,8 @@ int main(int argc, char** argv) {
             std::printf("Photo2Scene [--image photo.jpg] [--depth depth.png] [--dummy] "
                         "[--size WxH] [--screenshot out.png] [--yaw deg] [--pitch deg] [--export]\n"
                         "            [--world id] [--time H] [--preset 0-3] [--classic] [--debug N]\n"
-                        "            [--cam tx,ty,tz,yawDeg,pitchDeg,dist] [--frames N]\n");
+                        "            [--cam tx,ty,tz,yawDeg,pitchDeg,dist] [--frames N]\n"
+                        "            [--walk] [--walkfwd] [--place x,z,yawDeg] [--pickcenter]\n");
             return 0;
         } else {
             std::fprintf(stderr, "Unknown argument: %s (try --help)\n", arg.c_str());

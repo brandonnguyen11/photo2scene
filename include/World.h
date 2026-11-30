@@ -134,6 +134,19 @@ public:
     const std::vector<AnimatedProp>& animated() const { return animated_; }
     // Walk mode: is (x, z) water deeper than wading depth?
     bool waterTooDeep(float x, float z, float groundY, float maxDepth = 1.05f) const;
+    // Uploads instanced trees/rocks/plants and makes every solid one a collider: a cylinder
+    // around the species' base footprint (trunk, rock, bush). Instances under 0.6 m tall
+    // (flowers, grass tufts, low vegetables) stay soft.
+    // Collider for a solid static prop (statue, vase, fountain tier, bench, rock, wall piece...).
+    void autoCollider(const glm::vec3& mn, const glm::vec3& mx, int material);
+    void uploadForest(const std::vector<ForestSpecies>& species, const std::vector<std::vector<ForestInstance>>& inst,
+                      float cellSize);
+    // Boxes for steps joining a deck's shore end to the terrain: the deck spans x in
+    // [xc - halfW, xc + halfW] and ends at z = endZ, with land toward +dirZ. Steps go down to
+    // the ground if the deck is higher, or up from the deck if the bank is higher. Empty if
+    // the two already meet within a comfortable step.
+    std::vector<std::pair<glm::vec3, glm::vec3>> landingSteps(float xc, float endZ, float halfW, float deckTop,
+                                                             float dirZ) const;
     const InstancedForest& forest() const { return forest_; }
     bool terrainSplat() const { return terrainSplat_; }
     float causticLevel() const { return causticLevel_; }

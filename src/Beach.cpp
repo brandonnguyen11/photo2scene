@@ -339,6 +339,10 @@ void World::buildBeachV3() {
             collideBox({xa, deckY - 0.5f, za}, {xb, deckY + 0.1f, zb});
         };
         plank(x0 - 1.2f, -70.0f, x0 + 1.2f, -4.0f);
+        for (const auto& s : landingSteps(x0, -4.0f, 1.2f, deckY + 0.1f, 1.0f)) {
+            b.add(arch::box(s.first, s.second), glm::mat4(1.0f), kTeak, matId(WorldMaterial::Wood));
+            collideBox(s.first, s.second);
+        }
         plank(x0 - 40.0f, -71.2f, x0 + 40.0f, -68.8f);
         for (float z = -66.0f; z > -71.0f; z -= 100.0f) (void)z;
         for (int i = 0; i < 10; ++i) {
@@ -375,5 +379,5 @@ void World::buildBeachV3() {
         collideEllipse({-34.0f, -95.0f}, {14.0f, 6.0f}, -3.0f, 4.0f);
     }
 
-    forest_.upload(species, inst, 64.0f);
+    uploadForest(species, inst, 64.0f);
 }
