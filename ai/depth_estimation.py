@@ -12,7 +12,8 @@ Outputs (in --output-dir, <name> defaults to the input file's stem):
     <name>_depth16.png    16-bit grayscale depth, 65535 = nearest, 0 = farthest.
     <name>_depth_vis.png  colorized preview for reports
     <name>_meta.json      timings, model, device, raw value range
-    <name>_mask.png       8-bit subject matte (255 = subject), GrabCut seeded by depth
+    <name>_mask.png       8-bit subject matte (255 = subject): detector + SAM 2.1 (GrabCut fallback)
+    <name>_people.png     8-bit instance labels: 0 = background, k = subject ranked k (1 = main)
     <name>_albedo.png     approximate intrinsic albedo (baked shading removed) for relighting
 
 Exit codes: 0 ok, 2 bad input, 3 model/runtime error. On failure a line starting
@@ -201,6 +202,155 @@ def subject_matte(image_bgr: np.ndarray, depth01: np.ndarray) -> np.ndarray:
     return np.clip(cv2.GaussianBlur(alpha, (0, 0), max(1.0, max(h, w) / 800.0)), 0.0, 1.0)
 
 
+SEG_DETECTOR = "PekingU/rtdetr_v2_r50vd"     # Apache-2.0, COCO object detector
+SEG_SAM = "facebook/sam2.1-hiera-small"       # Apache-2.0, promptable segmentation
+CARRIED = {"sports ball", "frisbee", "baseball bat", "baseball glove", "tennis racket",
+           "skateboard", "surfboard", "umbrella", "handbag", "backpack", "cell phone", "kite"}
+
+
+def _box_iou(a, b) -> float:
+    ix = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    ua = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / ua if ua > 0 else 0.0
+
+
+def segment_subjects(image_rgb: np.ndarray, depth01: np.ndarray, device: str, max_subjects: int = 8):
+    """Instance mattes for the people/objects in the photo, ranked so rank 1 is the main subject.
+
+    1) RT-DETR finds object boxes. 2) SAM 2.1, prompted with each box, cuts a crisp matte
+    (separate legs, fingers, hair; neighbours that touch stay separate). 3) Instances are
+    ranked by confidence, size, centrality and nearness (depth). Things a person carries
+    (ball, racket, bag) are merged into the person holding them, so they don't leave holes.
+
+    Returns (subject_alpha float32 [0,1], label_map uint8 (0 = background, k = rank k), info).
+    """
+    import torch
+    from transformers import (AutoImageProcessor, AutoModelForObjectDetection, Sam2Model,
+                              Sam2Processor)
+
+    device = pick_device(device)
+    h, w = image_rgb.shape[:2]
+    t0 = time.perf_counter()
+    dproc = AutoImageProcessor.from_pretrained(SEG_DETECTOR)
+    dmodel = AutoModelForObjectDetection.from_pretrained(SEG_DETECTOR).to(device).eval()
+    inputs = dproc(images=image_rgb, return_tensors="pt").to(device)
+    with torch.no_grad():
+        out = dmodel(**inputs)
+    det = dproc.post_process_object_detection(out, target_sizes=[(h, w)], threshold=0.35)[0]
+
+    things, carried = [], []
+    for score, label, box in zip(det["scores"].tolist(), det["labels"].tolist(), det["boxes"].tolist()):
+        name = dmodel.config.id2label[int(label)]
+        box = [max(0.0, box[0]), max(0.0, box[1]), min(float(w), box[2]), min(float(h), box[3])]
+        area = (box[2] - box[0]) * (box[3] - box[1]) / float(w * h)
+        if area < 0.004:
+            continue
+        item = {"label": name, "score": float(score), "box": box, "area": area}
+        (carried if name in CARRIED else things).append(item)
+    if not things:
+        raise RuntimeError("no subject detected")
+
+    # Prefer people when there are any; drop duplicate boxes.
+    if any(t["label"] == "person" for t in things):
+        things = [t for t in things if t["label"] == "person"]
+    things.sort(key=lambda t: -t["score"])
+    kept = []
+    for t in things:
+        if all(_box_iou(t["box"], k["box"]) < 0.7 for k in kept):
+            kept.append(t)
+
+    def rank_key(t, mask=None):
+        x0, y0, x1, y1 = t["box"]
+        cx, cy = (x0 + x1) / (2 * w) - 0.5, (y0 + y1) / (2 * h) - 0.5
+        central = 1.25 - min(1.0, (cx * cx + 0.5 * cy * cy) ** 0.5 * 1.6)
+        if mask is not None and mask.any():
+            near, area = float(np.median(depth01[mask])), float(mask.mean())
+        else:
+            near = float(np.median(depth01[int(y0):int(y1) + 1, int(x0):int(x1) + 1]))
+            area = t["area"]
+        return t["score"] * area ** 0.5 * central * (0.5 + near)
+
+    kept.sort(key=lambda t: -rank_key(t))
+    kept = kept[:max_subjects]
+    t_det = time.perf_counter() - t0
+
+    # SAM 2.1: one batched call, every box at once.
+    t1 = time.perf_counter()
+    sproc = Sam2Processor.from_pretrained(SEG_SAM)
+    smodel = Sam2Model.from_pretrained(SEG_SAM).to(device).eval()
+    prompts = kept + carried
+    sin = sproc(images=image_rgb, input_boxes=[[p["box"] for p in prompts]], return_tensors="pt").to(device)
+    with torch.no_grad():
+        sout = smodel(**sin, multimask_output=False)
+    logits = sproc.post_process_masks(sout.pred_masks.cpu(), sin["original_sizes"].cpu(), binarize=False)[0]
+    probs = torch.sigmoid(logits.float()).reshape(len(prompts), h, w).numpy()
+    t_sam = time.perf_counter() - t1
+
+    def clean(p: np.ndarray) -> np.ndarray:
+        """Drop specks far from the main body, keep soft edges."""
+        hard = (p > 0.5).astype(np.uint8)
+        n, labels, stats, _ = cv2.connectedComponentsWithStats(hard, 8)
+        if n > 2:
+            big = stats[1:, cv2.CC_STAT_AREA].max()
+            keep = np.zeros(n, bool)
+            keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= 0.04 * big
+            near = cv2.dilate(keep[labels].astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+            p = np.where(near, p, 0.0)
+        return p.astype(np.float32)
+
+    subjects = []
+    for i, t in enumerate(kept):
+        p = clean(probs[i])
+        if (p > 0.5).sum() < 0.002 * w * h:
+            continue
+        subjects.append({**t, "alpha": p})
+    if not subjects:
+        raise RuntimeError("segmentation produced no usable mask")
+    # Merge carried objects into whoever touches them most (e.g. the ball in Wemby's hands).
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, w // 60) | 1, max(3, w // 60) | 1))
+    for j, c in enumerate(carried):
+        cm = clean(probs[len(kept) + j])
+        cm_d = cv2.dilate((cm > 0.5).astype(np.uint8), k) > 0
+        overlaps = [float(((s["alpha"] > 0.5) & cm_d).sum()) for s in subjects]
+        best = int(np.argmax(overlaps))
+        if overlaps[best] > 0:
+            subjects[best]["alpha"] = np.maximum(subjects[best]["alpha"], cm)
+            subjects[best].setdefault("carries", []).append(c["label"])
+    # Final ranking with the real masks, then de-duplicate masks of the same thing.
+    subjects.sort(key=lambda s: -rank_key(s, s["alpha"] > 0.5))
+    unique = []
+    for s in subjects:
+        m = s["alpha"] > 0.5
+        if all((m & (u["alpha"] > 0.5)).sum() / max(1, (m | (u["alpha"] > 0.5)).sum()) < 0.75 for u in unique):
+            unique.append(s)
+
+    labels = np.zeros((h, w), np.uint8)
+    for r in range(len(unique), 0, -1):  # higher ranks painted last so they win overlaps
+        labels[unique[r - 1]["alpha"] > 0.5] = r
+    # Solid interior, soft only at the silhouette: SAM's probabilities sag inside large
+    # uniform regions (white jersey), which would punch holes at the 0.5 threshold.
+    hard = (unique[0]["alpha"] > 0.5).astype(np.uint8)
+    ff = np.pad(hard, 1)
+    cv2.floodFill(ff, None, (0, 0), 2)
+    hard = ((ff[1:-1, 1:-1] != 2)).astype(np.uint8)  # holes filled
+    disk = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    inner = cv2.erode(hard, disk, iterations=2).astype(np.float32)
+    alpha = np.maximum(inner, unique[0]["alpha"] * hard)
+    # pull the soft edge in by ~1 px so rim vertices never sample background depth
+    alpha = cv2.erode(alpha, disk, iterations=1)
+    alpha = cv2.GaussianBlur(alpha, (0, 0), 0.7)
+    info = {
+        "segmenter": f"{SEG_DETECTOR} + {SEG_SAM}",
+        "detect_ms": round(t_det * 1000, 1), "sam_ms": round(t_sam * 1000, 1),
+        "subjects": [{"rank": i + 1, "label": s["label"], "score": round(s["score"], 3),
+                      "box": [round(v) for v in s["box"]], "carries": s.get("carries", [])}
+                     for i, s in enumerate(unique)],
+    }
+    return np.clip(alpha, 0.0, 1.0), labels, info
+
+
 def intrinsic_albedo(image_bgr: np.ndarray, strength: float = 0.75) -> np.ndarray:
     """Approximate intrinsic decomposition I = A * S (Retinex assumption).
 
@@ -245,6 +395,8 @@ def main() -> int:
     parser.add_argument("--device", choices=["auto", "cpu", "cuda", "mps"], default="auto")
     parser.add_argument("--max-side", type=int, default=2048, help="Downscale larger photos")
     parser.add_argument("--dummy", action="store_true", help="Synthetic depth, no model")
+    parser.add_argument("--segmenter", choices=["auto", "sam", "grabcut"], default="auto",
+                        help="auto: detector + SAM 2.1, falling back to GrabCut if unavailable")
     args = parser.parse_args()
 
     t_start = time.perf_counter()
@@ -280,6 +432,7 @@ def main() -> int:
         "meta": out_dir / f"{name}_meta.json",
         "mask": out_dir / f"{name}_mask.png",
         "albedo": out_dir / f"{name}_albedo.png",
+        "people": out_dir / f"{name}_people.png",
     }
     try:
         write_png(paths["rgb"], image_bgr)
@@ -287,7 +440,22 @@ def main() -> int:
         vis = cv2.applyColorMap(np.round(depth01 * 255.0).astype(np.uint8), cv2.COLORMAP_INFERNO)
         write_png(paths["depth_vis"], vis)
         t_post = time.perf_counter()
-        write_png(paths["mask"], np.round(subject_matte(image_bgr, depth01) * 255).astype(np.uint8))
+        alpha, labels = None, None
+        if args.segmenter != "grabcut" and not args.dummy:
+            try:
+                alpha, labels, seg_info = segment_subjects(image_rgb, depth01, args.device)
+                info.update(seg_info)
+            except Exception as e:  # noqa: BLE001 - fall back to the classic matte
+                if args.segmenter == "sam":
+                    raise
+                print(f"warning: SAM segmentation unavailable ({type(e).__name__}: {e}); using GrabCut",
+                      file=sys.stderr)
+        if alpha is None:
+            alpha = subject_matte(image_bgr, depth01)
+            labels = (alpha > 0.5).astype(np.uint8)
+            info["segmenter"] = "grabcut"
+        write_png(paths["mask"], np.round(alpha * 255).astype(np.uint8))
+        write_png(paths["people"], labels)
         write_png(paths["albedo"], intrinsic_albedo(image_bgr))
         info["postprocess_ms"] = round((time.perf_counter() - t_post) * 1000, 1)
     except Exception as e:  # noqa: BLE001

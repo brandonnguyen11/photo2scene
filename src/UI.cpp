@@ -196,13 +196,30 @@ void App::drawReconstructionSection() {
     ImGui::SeparatorText("Subject & solid body (v3)");
     ImGui::BeginDisabled(photoMask_.empty());
     if (ImGui::Checkbox("Isolate subject (matte)", &recon_.isolateSubject)) commit = true;
-    helpMarker("Cuts the mesh to the subject using the matte from ai/depth_estimation.py "
-               "(GrabCut seeded by depth saliency), so only the object is placed in the world.");
+    helpMarker("Cuts the mesh to one subject using the matte from ai/depth_estimation.py "
+               "(RT-DETR finds people/objects, SAM 2.1 cuts each one out; GrabCut if unavailable), "
+               "so only that subject is placed in the world.");
+    if (subjectCount_ > 1) {
+        std::string items = "Everyone detected";
+        items.push_back('\0');
+        for (int i = 1; i <= subjectCount_; ++i) {
+            items += i == 1 ? "Main subject (largest, central, nearest)" : "Subject " + std::to_string(i);
+            items.push_back('\0');
+        }
+        items.push_back('\0');
+        if (ImGui::Combo("Subject", &subjectChoice_, items.c_str())) {
+            applySubjectChoice();
+            commit = true;
+        }
+        helpMarker("Pick who is cut out. Subjects are ranked by detector confidence, size, "
+                   "how central and how near they are; a ball or racket they hold comes with them.");
+    }
     if (ImGui::Checkbox("Solidify (closed volume)", &recon_.solidify)) commit = true;
-    helpMarker("Inflates a back surface along the camera rays using the silhouette's distance "
-               "transform and stitches side walls: proper shadows, no paper-thin look when orbiting.");
-    ImGui::SliderFloat("Thickness", &recon_.thickness, 0.02f, 1.0f, "%.2f");
+    helpMarker("Builds a full body instead of a cut-out: every part is inflated as deep as it is "
+               "wide (Poisson inflation of the silhouette), around the pose from the depth map.");
+    ImGui::SliderFloat("Body depth / width", &recon_.thickness, 0.1f, 1.2f, "%.2f");
     onRelease();
+    helpMarker("1.0 = round cross-sections. ~0.7 suits people (a chest is shallower than it is wide).");
     ImGui::EndDisabled();
     if (photoMask_.empty()) ImGui::TextDisabled("(no matte yet: run depth estimation on a photo)");
     ImGui::BeginDisabled(photoAlbedo_.empty());

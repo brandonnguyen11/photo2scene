@@ -532,12 +532,25 @@ void App::pollDepthJob() {
     photo_ = std::move(rgb);
     photoTexture_.create(photo_);
     photoMask_ = DepthImage{};
+    photoMaskMain_ = DepthImage{};
+    photoPeople_ = DepthImage{};
+    subjectCount_ = 0;
+    subjectChoice_ = 1;
     photoAlbedo_ = ImageRGBA{};
     photoAlbedoTex_.destroy();
     if (!r.maskPath.empty()) {
         std::string e2;
-        if (!ImageLoader::loadDepth(r.maskPath, photoMask_, &e2)) photoMask_ = DepthImage{};
+        if (!ImageLoader::loadDepth(r.maskPath, photoMaskMain_, &e2)) photoMaskMain_ = DepthImage{};
     }
+    if (!r.peoplePath.empty()) {
+        std::string e2;
+        if (ImageLoader::loadDepth(r.peoplePath, photoPeople_, &e2)) {
+            for (float v : photoPeople_.values) subjectCount_ = std::max(subjectCount_, static_cast<int>(std::lround(v * 255.0f)));
+        } else {
+            photoPeople_ = DepthImage{};
+        }
+    }
+    applySubjectChoice();
     if (!r.albedoPath.empty()) {
         std::string e2;
         if (ImageLoader::loadRGBA(r.albedoPath, photoAlbedo_, &e2)) photoAlbedoTex_.create(photoAlbedo_);
@@ -588,11 +601,39 @@ void App::applyDepth(DepthImage depth) {
         camera_.setHome(focus + glm::vec3(0.0f, photoHeightM_ * 0.45f, 0.0f), photoHeightM_ * 3.2f,
                         glm::radians(faceYaw + 180.0f + 28.0f), glm::radians(8.0f), 50.0f);
         camera_.farPlane = currentWorldId_ == "versailles" ? 3000.0f : 1500.0f;
+        if (options_.hasCam)  // scripted view (--cam, target relative to the planted photo) wins
+            camera_.setHome(focus + glm::vec3(options_.cam[0], options_.cam[1], options_.cam[2]), options_.cam[5],
+                            glm::radians(options_.cam[3]), glm::radians(options_.cam[4]), 55.0f);
         camera_.reset();
     } else {
         frameOriginalView();
         lighting_.placePointLights(scene_.center(), scene_.radius());
     }
+}
+
+void App::applySubjectChoice() {
+    // Rank 1 uses Python's soft matte; other choices are cut from the instance label map
+    // (hard labels, feathered by a 3x3 box so the rim still gets soft alpha).
+    if (subjectChoice_ == 1 || photoPeople_.empty()) {
+        photoMask_ = photoMaskMain_;
+        return;
+    }
+    const int w = photoPeople_.width, h = photoPeople_.height;
+    std::vector<float> hard(photoPeople_.values.size());
+    for (size_t i = 0; i < hard.size(); ++i) {
+        const int lab = static_cast<int>(std::lround(photoPeople_.values[i] * 255.0f));
+        hard[i] = (subjectChoice_ == 0 ? lab > 0 : lab == subjectChoice_) ? 1.0f : 0.0f;
+    }
+    photoMask_ = photoPeople_;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            float sum = 0.0f;
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                    sum += hard[static_cast<size_t>(std::clamp(y + dy, 0, h - 1)) * w + std::clamp(x + dx, 0, w - 1)];
+            // erode by ~1 px: rim vertices must not sample the background's depth
+            photoMask_.values[static_cast<size_t>(y) * w + x] = std::clamp((sum / 9.0f - 0.35f) / 0.65f, 0.0f, 1.0f);
+        }
 }
 
 void App::rebuildMesh() {

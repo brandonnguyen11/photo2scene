@@ -124,6 +124,83 @@ std::vector<float> distanceToSilhouette(const std::vector<char>& valid, int cols
     return d;
 }
 
+// Inflation field over the silhouette: solve the Poisson equation  lap(h) = -1  inside,
+// h = 0 outside (SOR), and return r = sqrt(2h). For a strip of half-width R the solution
+// is h = (R^2 - y^2) / 2, so r = sqrt(R^2 - y^2): an exact semicircle. Arms and legs
+// therefore get round cross-sections sized by their own width, and the torso a broad one,
+// without any skeleton or template (cf. Teddy / Monster Mash style sketch inflation).
+std::vector<float> inflationRadius(const std::vector<char>& inside, int cols, int rows,
+                                   const std::vector<float>& dist) {
+    int x0 = cols, y0 = rows, x1 = -1, y1 = -1;
+    float dmax = 1.0f;
+    for (int y = 0; y < rows; ++y)
+        for (int x = 0; x < cols; ++x)
+            if (inside[static_cast<size_t>(y) * cols + x]) {
+                x0 = std::min(x0, x); x1 = std::max(x1, x);
+                y0 = std::min(y0, y); y1 = std::max(y1, y);
+                dmax = std::max(dmax, dist[static_cast<size_t>(y) * cols + x]);
+            }
+    std::vector<float> h(inside.size(), 0.0f);
+    if (x1 < 0) return h;
+    for (size_t k = 0; k < h.size(); ++k)
+        if (inside[k]) h[k] = 0.5f * dist[k] * dist[k];  // under-estimate, SOR raises it
+    auto at = [&](int x, int y) -> float {
+        if (x < 0 || y < 0 || x >= cols || y >= rows) return 0.0f;
+        return h[static_cast<size_t>(y) * cols + x];
+    };
+    const int iters = 40 + static_cast<int>(6.0f * dmax);
+    constexpr float kOmega = 1.85f;
+    for (int it = 0; it < iters; ++it)
+        for (int y = y0; y <= y1; ++y)
+            for (int x = x0; x <= x1; ++x) {
+                const size_t k = static_cast<size_t>(y) * cols + x;
+                if (!inside[k]) continue;
+                const float gs = 0.25f * (at(x - 1, y) + at(x + 1, y) + at(x, y - 1) + at(x, y + 1) + 1.0f);
+                h[k] += kOmega * (gs - h[k]);
+            }
+    for (float& v : h) v = std::sqrt(std::max(2.0f * v, 0.0f));
+    return h;
+}
+
+// Gaussian blur restricted to the mask (normalized convolution): values outside never leak in.
+std::vector<float> maskedBlur(const std::vector<float>& v, const std::vector<char>& m, int cols, int rows,
+                              float sigma, const std::vector<float>* weight = nullptr) {
+    const int R = std::max(1, static_cast<int>(std::ceil(2.5f * sigma)));
+    std::vector<float> wk(2 * R + 1);
+    for (int i = -R; i <= R; ++i) wk[i + R] = std::exp(-0.5f * i * i / (sigma * sigma));
+    std::vector<float> num(v.size()), den(v.size()), tn(v.size()), td(v.size());
+    for (size_t k = 0; k < v.size(); ++k) {
+        den[k] = m[k] ? (weight ? (*weight)[k] : 1.0f) : 0.0f;
+        num[k] = den[k] * v[k];
+    }
+    for (int y = 0; y < rows; ++y)
+        for (int x = 0; x < cols; ++x) {
+            float a = 0, b = 0;
+            for (int i = -R; i <= R; ++i) {
+                const int xx = std::clamp(x + i, 0, cols - 1);
+                const size_t k = static_cast<size_t>(y) * cols + xx;
+                a += wk[i + R] * num[k];
+                b += wk[i + R] * den[k];
+            }
+            tn[static_cast<size_t>(y) * cols + x] = a;
+            td[static_cast<size_t>(y) * cols + x] = b;
+        }
+    std::vector<float> out(v);
+    for (int y = 0; y < rows; ++y)
+        for (int x = 0; x < cols; ++x) {
+            const size_t k = static_cast<size_t>(y) * cols + x;
+            if (!m[k]) continue;
+            float a = 0, b = 0;
+            for (int i = -R; i <= R; ++i) {
+                const size_t kk = static_cast<size_t>(std::clamp(y + i, 0, rows - 1)) * cols + x;
+                a += wk[i + R] * tn[kk];
+                b += wk[i + R] * td[kk];
+            }
+            if (b > 1e-6f) out[k] = a / b;
+        }
+    return out;
+}
+
 }  // namespace
 
 ImageRGBA computeDepthNormalMap(const DepthImage& depth, const ReconstructionSettings& s, int maxSide) {
@@ -257,8 +334,8 @@ ReconstructionResult reconstructMesh(const DepthImage& depth, const Reconstructi
 
     // 5) Solidify (optional): inflate a back surface behind the visible one and stitch the
     //    silhouette with side walls, so the subject becomes a closed volume that casts
-    //    believable shadows and can be orbited. Thickness follows the distance transform of
-    //    the silhouette (round in the middle, thin at the edges): t = T * sqrt(d / dmax).
+    //    believable shadows and can be orbited. Each part is as deep as it is wide (scaled by
+    //    `thickness`), from a Poisson inflation of the silhouette.
     std::vector<Vertex> backVerts;
     std::vector<uint32_t> backIdx, sideIdx;
     std::vector<Vertex> sideVerts;
@@ -267,26 +344,71 @@ ReconstructionResult reconstructMesh(const DepthImage& depth, const Reconstructi
         std::vector<char> used(n, 0);
         for (uint32_t i : indices) used[i] = 1;
         const std::vector<float> dist = distanceToSilhouette(used, cols, rows);
-        float dmax = 1.0f;
-        float zsum = 0.0f;
-        int zc = 0;
-        glm::vec3 lo(1e30f), hi(-1e30f);
+        // Body = mid-surface +/- local radius. The mid-surface is the model's depth smoothed
+        // inside the matte (keeps the pose: a leg stepping forward, arms in front), the radius
+        // comes from the silhouette alone (Poisson inflation), and the model's fine relief
+        // (face, folds) rides on the front. Both surfaces are re-projected through the same
+        // pixel, so from the photo camera the silhouette is unchanged.
+        const std::vector<float> rpix = inflationRadius(used, cols, rows, dist);
+        const float cellPerZ = 2.0f * halfH / static_cast<float>(rows - 1);  // cell size / distance
+        // Rim pixels carry the background's depth (the model blurs across silhouettes), which
+        // drags narrow parts like the head backwards. Trust the interior: weight by distance
+        // from the rim, so the rim inherits its depth from inside the body.
+        std::vector<float> wIn(n, 0.0f);
         for (size_t k = 0; k < n; ++k)
             if (used[k]) {
-                dmax = std::max(dmax, dist[k]);
-                zsum += zs[k];
-                ++zc;
-                lo = glm::min(lo, verts[k].position);
-                hi = glm::max(hi, verts[k].position);
+                const float t = std::clamp((dist[k] - 1.5f) / 5.0f, 0.0f, 1.0f);
+                wIn[k] = 1e-3f + t * t;
             }
-        const float width = std::max(hi.x - lo.x, hi.y - lo.y);
-        const float T = s.thickness * width;
+        std::vector<float> zmid = maskedBlur(zs, used, cols, rows, std::max(2.5f, rows / 45.0f), &wIn);
+        {
+            // Depth maps tilt subjects with the floor (feet near, head far). Remove most of the
+            // vertical lean (fit z = a + b*row) and cap the remaining spread to a plausible
+            // fraction of the subject's height, so a standing person stays upright.
+            double sw = 0, sv = 0, sz = 0, svv = 0, svz = 0;
+            int r0 = rows, r1 = -1;
+            std::vector<float> zsorted;
+            for (size_t k = 0; k < n; ++k)
+                if (used[k]) {
+                    const double wv = wIn[k], v = static_cast<double>(k / cols);
+                    sw += wv; sv += wv * v; sz += wv * zmid[k]; svv += wv * v * v; svz += wv * v * zmid[k];
+                    r0 = std::min(r0, static_cast<int>(k / cols));
+                    r1 = std::max(r1, static_cast<int>(k / cols));
+                    zsorted.push_back(zmid[k]);
+                }
+            if (sw > 0 && !zsorted.empty()) {
+                const double vm = sv / sw, zm = sz / sw;
+                const double var = svv / sw - vm * vm;
+                const double slope = var > 1e-9 ? (svz / sw - vm * zm) / var : 0.0;
+                std::nth_element(zsorted.begin(), zsorted.begin() + zsorted.size() / 2, zsorted.end());
+                const float zmed = zsorted[zsorted.size() / 2];
+                const float heightW = static_cast<float>(r1 - r0 + 1) * cellPerZ * zmed;
+                const float cap = 0.16f * heightW;
+                for (size_t k = 0; k < n; ++k)
+                    if (used[k]) {
+                        const float detilt = static_cast<float>(slope * (static_cast<double>(k / cols) - vm)) ;  // full: residual pose depth is kept below
+                        const float dz = zmid[k] - detilt - zmed;
+                        zmid[k] = zmed + cap * std::tanh(dz / cap);  // soft clamp
+                    }
+            }
+        }
+        auto project = [&](size_t k, float z) {
+            const float u = static_cast<float>(k % cols) / (cols - 1);
+            const float v = static_cast<float>(k / cols) / (rows - 1);
+            return glm::vec3((2.0f * u - 1.0f) * halfW * z, (1.0f - 2.0f * v) * halfH * z, -z);
+        };
         backVerts.resize(n);
         for (size_t k = 0; k < n; ++k) {
-            const glm::vec3 p = verts[k].position;
-            const float t = T * std::sqrt(std::min(dist[k] / dmax, 1.0f)) + 0.01f * width;
             backVerts[k] = verts[k];
-            backVerts[k].position = p + glm::normalize(p) * t;  // along the view ray: invisible from the photo camera
+            if (!used[k]) continue;
+            const float zc = zmid[k];
+            const float r = std::max(rpix[k], 0.35f) * cellPerZ * zc * s.thickness;
+            const float detail = std::clamp(zs[k] - zc, -0.4f * r, 0.4f * r);
+            const float zf = std::max(zc - r + detail, 1e-3f);
+            const float zb = zc + r;
+            verts[k].position = project(k, zf);
+            backVerts[k].position = project(k, zb);
+            zs[k] = zf;
         }
         // back faces: reversed winding
         for (size_t t = 0; t + 2 < indices.size(); t += 3) {
