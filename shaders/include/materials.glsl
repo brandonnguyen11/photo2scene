@@ -95,13 +95,18 @@ vec3 voronoiCell(vec2 p) {
     return vec3(d1, d2 - d1, hash12(best));
 }
 
+uniform float uSandTop;  // world height below which the shore region turns to sand
+
 // Large-scale terrain zones driven by the terrain's splat UVs (see TerrainDesc::splatFn).
+// splat.y: 0 meadow, 1 fields, 2 lawn, 3 vineyard, -1 shore region. The shore flag only
+// marks where sand MAY appear; the sand edge itself is decided per pixel from the height,
+// so it follows a smooth contour instead of the terrain's triangle grid.
 void terrainZones(inout Surface s, vec3 P, vec2 splat) {
     float forest = saturate(splat.x);
     float lawn = 1.0 - smoothstep(0.2, 0.45, abs(splat.y - 2.0));
     float fields = 1.0 - smoothstep(0.2, 0.45, abs(splat.y - 1.0));
     float vineyard = 1.0 - smoothstep(0.2, 0.45, abs(splat.y - 3.0));
-    float sand = smoothstep(3.55, 3.8, splat.y);
+    float sand = saturate(-splat.y) * smoothstep(uSandTop + 0.2, uSandTop - 0.2, P.y + (fbm2(P.xz * 0.15, 3) - 0.5) * 0.3);
     float h = 0.0;
     // Patchwork of crop fields (~70 m cells) separated by hedgerows.
     if (fields > 0.01) {

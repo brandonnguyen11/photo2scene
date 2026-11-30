@@ -72,7 +72,7 @@ float forestWorldHeight(float x, float z) {
     // the lake: a bowl whose rim crosses the water level exactly at the shoreline
     const float ld = lakeD(x, z);
     if (ld < 2.4f) {
-        const float natural = std::max(h, kLakeLevel + 0.6f);
+        const float natural = std::max(h, kLakeLevel + 1.1f);
         float bowl;
         if (ld < 1.0f) bowl = kLakeLevel - 0.3f - 1.2f * smooth(1.0f, 0.82f, ld) - 6.5f * smooth(0.85f, 0.25f, ld);  // shelf, then depth
         else bowl = kLakeLevel - 0.3f + (ld - 1.0f) * 9.0f;
@@ -101,7 +101,7 @@ float forestDensityAt(float x, float z) {
 glm::vec2 forestWorldSplat(float x, float z) {
     const float f = forestDensityAt(x, z);
     float zone = 0.0f;
-    if (lakeD(x, z) < 1.3f) zone = 4.0f;  // sandy shore and lakebed (depth tints it, not the splat)
+    if (lakeD(x, z) < 1.6f) zone = -1.0f;  // shore region: sand below uSandTop (decided per pixel)
     return {std::clamp(f * 1.2f, 0.0f, 1.0f), zone};
 }
 

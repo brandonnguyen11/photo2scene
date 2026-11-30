@@ -126,6 +126,10 @@ bool World::loadFromDesc(const WorldDesc& desc, std::string* error) {
 
     TerrainDesc td = desc.terrain;
     terrainSplat_ = false;
+    sandTop_ = -1e4f;
+    causticLevel_ = -1e4f;
+    if (desc.builder == "forest") sandTop_ = 1.55f;                                   // lake at 1.0
+    if (desc.builder == "royal_garden" || desc.builder == "loire") sandTop_ = -1.4f;  // Loire at -3.0
     if (desc.builder == "versailles") {
         td.heightFn = versaillesHeight;
         td.splatFn = versaillesSplat;

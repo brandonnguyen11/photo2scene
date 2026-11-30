@@ -93,7 +93,9 @@ float loireHeight(float x, float z) {
         const float bed = -5.5f;
         float riverH = glm::mix(bed, h, smooth(62.0f, 90.0f, rd));
         const float sb = arch::fbm3(glm::vec3(x * 0.006f, 3.0f, z * 0.02f), 4);
-        if (sb > 0.6f && rd < 55.0f) riverH = std::max(riverH, kRiverLevel + (sb - 0.6f) * 9.0f - 0.4f);
+        // sandbanks: blended smoothly out of the riverbed (no steep plateau edges)
+        const float bank = kRiverLevel - 1.2f + (sb - 0.55f) * 14.0f;
+        riverH = glm::mix(riverH, std::max(riverH, bank), smooth(0.52f, 0.68f, sb) * (1.0f - smooth(45.0f, 60.0f, rd)));
         h = riverH;
     }
     return h;
@@ -117,7 +119,7 @@ glm::vec2 loireSplat(float x, float z) {
     }
     if (z < -280.0f && z > -700.0f && std::abs(x) < 600.0f) zone = 3.0f;  // vineyards
     const float rd = riverDist(z);
-    if (rd < 88.0f && loireHeight(x, z) > kRiverLevel - 1.0f) zone = 4.0f;  // sand banks
+    if (rd < 95.0f) zone = -1.0f;  // river shore region: sand below uSandTop (per pixel)
     if (std::abs(x) < 140.0f && z > -225.0f && z < 175.0f) zone = 2.0f;      // garden lawns
     return {f, zone};
 }
@@ -786,7 +788,7 @@ void World::buildLoireGarden() {
                  {0.25f, 0.33f, 0.25f}, 0.18f);
         for (float x = -1200.0f; x < 1200.0f; x += 9.0f)
             for (float z : {kRiverZ - 92.0f, kRiverZ + 92.0f})
-                if (std::abs(x + 350.0f) > 14.0f) place(spPoplar, x + (U(rng) - 0.5f) * 3.0f, z + (U(rng) - 0.5f) * 3.0f, 0.85f + 0.35f * U(rng));
+                if (std::abs(x + 350.0f) > 14.0f && H(x, z) > kRiverLevel + 0.4f) place(spPoplar, x + (U(rng) - 0.5f) * 3.0f, z + (U(rng) - 0.5f) * 3.0f, 0.85f + 0.35f * U(rng));
         // multi-arch stone bridge (like the old bridges of the Loire)
         const float bx = -350.0f, deck = 4.0f;
         const float z0 = kRiverZ - 100.0f, z1 = kRiverZ + 100.0f;
