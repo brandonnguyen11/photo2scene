@@ -12,6 +12,7 @@ uniform vec3 uSunRadiance;
 uniform vec3 uAmbient;
 uniform vec3 uViewDir;
 uniform float uOpacity;
+uniform vec3 uTint;
 
 void main() {
     float r2 = dot(vCorner, vCorner);
@@ -20,5 +21,5 @@ void main() {
     float mu = dot(normalize(uViewDir), normalize(uSunDir));
     float phase = phaseHG(mu, 0.55) * 4.0 * PI;
     vec3 col = uAmbient * 2.0 + uSunRadiance * (0.3 + 0.6 * phase) * 0.45;
-    FragColor = vec4(col * a, a);
+    FragColor = vec4(col * uTint * a, a);
 }

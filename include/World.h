@@ -2,6 +2,7 @@
 // World.h — data-driven immersive world (terrain, props, water, grass, sky defaults)
 
 #include "BatchBuilder.h"
+#include "Collision.h"
 #include "InstancedForest.h"
 #include "Materials.h"
 #include "Mesh.h"
@@ -44,6 +45,16 @@ struct WaterBody {
     float clarity = 1.0f;
     glm::vec3 deepColor{0.02f, 0.12f, 0.22f};     // sRGB
     glm::vec3 shallowColor{0.15f, 0.45f, 0.48f};  // sRGB
+    glm::vec3 boundsMin{0.0f}, boundsMax{0.0f};   // local mesh bounds (walk-mode water test)
+};
+
+// A separately transformed batch animated every frame (e.g. a walking castle).
+struct AnimatedProp {
+    StaticBatch batch;
+    glm::mat4 model{1.0f};
+    glm::vec3 localCenter{0.0f};
+    float radius = 10.0f;
+    int kind = 0;  // world-specific animation id
 };
 
 // Point light placed by the world (lanterns). Brightness scales with night.
@@ -63,6 +74,9 @@ struct FountainJet {
     float size = 0.06f;
     float ring = 0.0f;
     int count = 600;
+    float gravity = 9.81f;           // negative = buoyant (smoke)
+    glm::vec3 tint{1.0f};
+    float opacity = 0.9f;
 };
 
 struct GrassInstance {
@@ -92,6 +106,11 @@ struct WorldDesc {
 
 // Height field used by the Versailles world (terraces stepping down to the canal).
 float versaillesHeight(float x, float z);
+float loireHeight(float x, float z);
+glm::vec2 loireSplat(float x, float z);
+float forestWorldHeight(float x, float z);
+glm::vec2 forestWorldSplat(float x, float z);
+float beachExtraHeight(float x, float z);
 glm::vec2 versaillesSplat(float x, float z);
 MeshData makeGrassClumpMesh();
 
@@ -111,8 +130,13 @@ public:
 
     const std::vector<WorldObject>& objects() const { return objects_; }
     const StaticBatch& staticBatch() const { return batch_; }
+    const CollisionWorld& collision() const { return collision_; }
+    const std::vector<AnimatedProp>& animated() const { return animated_; }
+    // Walk mode: is (x, z) water deeper than wading depth?
+    bool waterTooDeep(float x, float z, float groundY, float maxDepth = 1.05f) const;
     const InstancedForest& forest() const { return forest_; }
     bool terrainSplat() const { return terrainSplat_; }
+    float causticLevel() const { return causticLevel_; }
     const std::vector<WaterBody>& waters() const { return waters_; }
     const std::vector<WorldLight>& lights() const { return lights_; }
     const std::vector<FountainJet>& jets() const { return jets_; }
@@ -144,6 +168,13 @@ private:
     void buildBeach();
     void buildForest();
     void buildVersailles();
+    void buildLoireGarden();
+    void addAnimatedProp(const BatchData& data, int kind, const glm::vec3& localCenter, float radius);
+    void collideBox(const glm::vec3& mn, const glm::vec3& mx) { collision_.addBox(mn, mx); }
+    void collideCyl(float x, float z, float r, float y0, float y1) { collision_.addCylinder({x, z}, r, y0, y1); }
+    void collideEllipse(glm::vec2 c, glm::vec2 r, float y0, float y1) { collision_.addEllipse(c, r, y0, y1); }
+    void buildBeachV3();
+    void buildForestV3();
     WaterBody& addWater(MeshData mesh, const glm::mat4& model, float level, float waveScale,
                         const glm::vec3& deep, const glm::vec3& shallow, float clarity = 1.0f);
     void buildGrass(int count, float minX, float maxX, float minZ, float maxZ,
@@ -155,6 +186,7 @@ private:
                  const glm::vec3& color, bool castShadow = true,
                  WorldMaterial material = WorldMaterial::Plain);
     void finishBounds();
+    void updateAnimated(float t);
 
     WorldDesc desc_;
     Terrain terrain_;
@@ -167,7 +199,12 @@ private:
     BatchBuilder builder_{28.0f};
     StaticBatch batch_;
     InstancedForest forest_;
+    CollisionWorld collision_{16.0f};
+    std::vector<AnimatedProp> animated_;
+    std::vector<ForestInstance> forestColliderSource_;
+    std::vector<glm::vec3> attachedJetLocal_;  // local offsets of emitters riding the castle
     bool terrainSplat_ = false;
+    float causticLevel_ = -1e4f;
     std::vector<WaterBody> waters_;
     std::vector<WorldLight> lights_;
     std::vector<FountainJet> jets_;

@@ -27,6 +27,8 @@ enum class WorldMaterial : int {
     Iron = 21,        // wrought iron
     Brick = 22,
     Terracotta = 23,
+    Rock = 24,        // natural stone (layered, wet near the waterline)
+    MossyRock = 25,   // forest boulders
 };
 
 inline int matId(WorldMaterial m) { return static_cast<int>(m); }

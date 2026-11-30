@@ -111,6 +111,20 @@ Source: `src/ModernRenderer.cpp`, shaders in `shaders/modern/` and the shared `s
   different rates (blue → green → red) with chemical mottling, then a film look: S-curve,
   split toning, lifted blacks, vignette, softness, and grain.
 
+**Procedural nature (`Nature.cpp`)**
+- Branching trees: recursive limbs as tapered tubes with parallel-transport frames, leaf cards
+  clustered on twigs with normals bent outward from the crown (soft volumetric canopy shading),
+  three LODs (detailed / blob crown / ~30-triangle silhouette), per-species LOD scale.
+- Palms: bezier-curved ringed trunks, arching fronds with V-shaped drooping leaflets.
+- Rocks: displaced icospheres (fBm + ridged noise, strata, flattened base), with a material
+  that is wet and darker at the waterline, or mossy on upward-facing surfaces.
+
+**Walk mode / collision (`Collision.cpp`, `WalkMode.cpp`)**
+- Boxes and elliptic cylinders in a spatial hash. One rule gives walls, floors and stairs: tops
+  within the step height are walkable, anything taller pushes the player's circle out. Movement
+  is sub-stepped and slides axis by axis. Deep water and terrain cliffs block. Gravity, jump,
+  head bob, sprint FOV.
+
 **Image processing / post**
 - TAA with Catmull-Rom history, YCoCg variance clipping, and luminance weighting.
 - Center-weighted log-average auto-exposure via mip reduction, with temporal adaptation.

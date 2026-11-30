@@ -67,7 +67,7 @@ struct GraphicsSettings {
     bool pointLights = true;
     bool particles = true;
     float grassDistanceScale = 1.0f;
-    float treeLodDistance = 260.0f;
+    float treeLodDistance = 150.0f;
 
     // Camera / post
     bool bloom = true;

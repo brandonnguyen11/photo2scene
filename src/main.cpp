@@ -36,6 +36,8 @@ int main(int argc, char** argv) {
         else if (arg == "--classic") options.classic = true;
         else if (arg == "--frames") options.warmupFrames = std::stoi(next());
         else if (arg == "--photo") options.photoDemo = std::stof(next());
+        else if (arg == "--walk") options.walk = true;
+        else if (arg == "--walkfwd") options.walk = options.walkForward = true;
         else if (arg == "--cam") {
             const std::string s = next();
             options.hasCam = std::sscanf(s.c_str(), "%f,%f,%f,%f,%f,%f", &options.cam[0], &options.cam[1],

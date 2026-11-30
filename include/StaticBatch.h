@@ -7,6 +7,7 @@
 #include <glad/gl.h>
 #include <glm/glm.hpp>
 
+#include <utility>
 #include <vector>
 
 struct Frustum {
@@ -21,6 +22,18 @@ public:
     ~StaticBatch() { destroy(); }
     StaticBatch(const StaticBatch&) = delete;
     StaticBatch& operator=(const StaticBatch&) = delete;
+    StaticBatch(StaticBatch&& o) noexcept { *this = std::move(o); }
+    StaticBatch& operator=(StaticBatch&& o) noexcept {
+        if (this != &o) {
+            destroy();
+            vao_ = o.vao_; vbo_ = o.vbo_; ibo_ = o.ibo_;
+            chunks_ = std::move(o.chunks_);
+            triangles_ = o.triangles_; bytes_ = o.bytes_;
+            o.vao_ = o.vbo_ = o.ibo_ = 0;
+            o.triangles_ = o.bytes_ = 0;
+        }
+        return *this;
+    }
 
     bool upload(const BatchData& data);
     void destroy();

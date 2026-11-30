@@ -1,27 +1,28 @@
 {
   "id": "royal_garden",
-  "name": "Royal Garden",
+  "name": "Royal Garden (Loire Valley)",
   "builder": "royal_garden",
   "terrain": {
-    "type": "flat",
-    "size": 180,
-    "resolution": 240,
-    "maxHeight": 2,
-    "baseColor": [0.28, 0.48, 0.20]
+    "type": "custom",
+    "size": 2800,
+    "resolution": 900,
+    "maxHeight": 40,
+    "baseColor": [
+      0.26,
+      0.36,
+      0.15
+    ]
   },
   "lighting": {
-    "timeOfDay": 16.0,
-    "latitude": 48.8,
-    "turbidity": 2.4,
-    "wind": 0.5,
-    "fog": 0.003,
-    "cloudCover": 0.35
+    "timeOfDay": 16.5,
+    "latitude": 47.3,
+    "turbidity": 2.5,
+    "wind": 0.4,
+    "fog": 0.004,
+    "cloudCover": 0.4,
+    "northYaw": 200.0
   },
-  "grassCount": 90000,
-  "photoSpots": [
-    { "name": "Fountain court", "position": [0.0, 0.0, -12.0], "facingYawDeg": 0.0 },
-    { "name": "Parterre east", "position": [12.0, 0.0, 0.0], "facingYawDeg": -90.0 },
-    { "name": "Palace terrace", "position": [0.0, 1.5, 42.0], "facingYawDeg": 180.0 },
-    { "name": "Canal view", "position": [0.0, 0.0, -42.0], "facingYawDeg": 0.0 }
-  ]
+  "grassCount": 160000,
+  "grassFar": 70,
+  "photoSpots": []
 }

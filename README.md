@@ -15,6 +15,14 @@ high-poly procedural Versailles rendered by a physically based HDR deferred rend
   of field); click to shoot; the print ejects and develops (drag to shake it); caption, save to
   `outputs/polaroids/`, or pin it to the gallery
 - Countryside: ~20k instanced trees with LOD, crop fields, rolling hills, the town of Versailles
+- **Walk mode (G)**: first-person exploration of every world with collision, stairs, jumping
+- **Royal Garden → Loire Valley château** (after Villandry): Renaissance château, love-themed
+  box parterres full of flowers, ornamental potager, rose arbors, water mirror, hornbeam maze,
+  the Loire with sandbanks and a stone bridge, village and church, vineyards, hot-air balloons
+- **Beach**: realistic palms, layered rocks, designed resort hotels with pools, overwater villas,
+  caustics, and a straw-hat caravel at anchor (easter egg)
+- **Forest**: branching trees (oak, beech, birch, spruce) with ferns and shrubs, lake and cabin,
+  snowy mountains, and a wandering castle on legs (easter egg)
 
 ```
 photo ─▶ Python (Depth Anything V2) ─▶ 16-bit depth PNG ─▶ C++ mesh builder ─▶ OpenGL + GLSL lighting
@@ -118,6 +126,7 @@ To use a different interpreter, set the `P2S_PYTHON` environment variable or cha
 | H | Hide/show UI (clean demo view) |
 | P | Screenshot (scene only) → `outputs/` |
 | F | Drone camera / polaroid mode (Esc or F to leave) |
+| G | Walk mode: WASD, Shift sprint, Space jump, mouse look, Tab frees the mouse (Esc or G to leave) |
 
 **Drone camera**: WASD fly · E/Space up · Q/C down · Shift boost · Alt slow · drag to look ·
 scroll to zoom · `[` `]` aperture · click or Enter to shoot.

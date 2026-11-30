@@ -32,6 +32,8 @@
 #define M_IRON 21
 #define M_BRICK 22
 #define M_TERRACOTTA 23
+#define M_ROCK 24
+#define M_MOSSYROCK 25
 
 #define FLAG_NONE 0.0
 #define FLAG_FOLIAGE 1.0
@@ -96,8 +98,10 @@ vec3 voronoiCell(vec2 p) {
 // Large-scale terrain zones driven by the terrain's splat UVs (see TerrainDesc::splatFn).
 void terrainZones(inout Surface s, vec3 P, vec2 splat) {
     float forest = saturate(splat.x);
-    float lawn = smoothstep(1.4, 1.9, splat.y);
-    float fields = smoothstep(0.4, 0.9, splat.y) * (1.0 - lawn);
+    float lawn = 1.0 - smoothstep(0.2, 0.45, abs(splat.y - 2.0));
+    float fields = 1.0 - smoothstep(0.2, 0.45, abs(splat.y - 1.0));
+    float vineyard = 1.0 - smoothstep(0.2, 0.45, abs(splat.y - 3.0));
+    float sand = smoothstep(3.55, 3.8, splat.y);
     float h = 0.0;
     // Patchwork of crop fields (~70 m cells) separated by hedgerows.
     if (fields > 0.01) {
@@ -121,11 +125,27 @@ void terrainZones(inout Surface s, vec3 P, vec2 splat) {
     }
     // Mown formal lawn: alternating stripes from the mower passes.
     if (lawn > 0.01) {
+        lawn *= 1.0;
         float stripe = step(0.5, fract(P.x / 5.0));
         s.albedo *= mix(1.0, mix(0.86, 1.1, stripe), lawn);
     }
+    // Vineyard: soil between grassy rows (rows run along X).
+    if (vineyard > 0.01) {
+        float row = abs(fract(P.z / 2.2) - 0.5) * 2.0;
+        float grassStrip = smoothstep(0.25, 0.45, row);
+        vec3 soil = srgbToLinear(vec3(0.42, 0.33, 0.24)) * (0.85 + 0.3 * fbm2(P.xz * 1.5, 3));
+        s.albedo = mix(s.albedo, mix(soil, s.albedo * 0.9, grassStrip), vineyard);
+        h += (1.0 - grassStrip) * 0.03 * vineyard;
+    }
+    // River sand: pale, rippled, wet near the waterline.
+    if (sand > 0.01) {
+        vec3 sc = srgbToLinear(vec3(0.82, 0.74, 0.58)) * (0.9 + 0.15 * fbm2(P.xz * 0.8, 3));
+        s.albedo = mix(s.albedo, sc, sand);
+        s.roughness = mix(s.roughness, 0.85, sand);
+        h += sin(P.x * 3.0 + fbm2(P.xz * 0.3, 2) * 6.0) * 0.004 * sand;
+    }
     // Meadow: wildflower speckles.
-    float meadow = (1.0 - fields) * (1.0 - lawn) * (1.0 - forest);
+    float meadow = (1.0 - fields) * (1.0 - lawn) * (1.0 - forest) * (1.0 - vineyard) * (1.0 - sand);
     if (meadow > 0.01) {
         vec2 w = worley2(P.xz * 3.0);
         float flower = (1.0 - smoothstep(0.05, 0.12, w.x)) * step(0.82, hash12(floor(P.xz * 3.0)));
@@ -142,6 +162,18 @@ void terrainZones(inout Surface s, vec3 P, vec2 splat) {
         s.ao *= mix(1.0, 0.7, forest);
         h += n * 0.03 * forest;
     }
+    // steep slopes turn to rock, high peaks to snow
+    float rocky = smoothstep(0.82, 0.62, s.N.y);
+    if (rocky > 0.01) {
+        float n = fbm2(P.xz * 0.15 + P.y * 0.1, 4);
+        vec3 rc = srgbToLinear(mix(vec3(0.42, 0.40, 0.37), vec3(0.55, 0.52, 0.48), n));
+        s.albedo = mix(s.albedo, rc, rocky);
+        s.roughness = mix(s.roughness, 0.8, rocky);
+        h += n * 0.15 * rocky;
+    }
+    float snow = smoothstep(150.0, 185.0, P.y + fbm2(P.xz * 0.02, 3) * 30.0) * smoothstep(0.45, 0.7, s.N.y);
+    s.albedo = mix(s.albedo, vec3(0.86, 0.88, 0.92), snow);
+    s.roughness = mix(s.roughness, 0.6, snow);
     s.N = bumpNormal(P, s.N, h);
 }
 
@@ -317,6 +349,27 @@ Surface evalMaterial(int mat, vec3 baseLin, vec3 P, vec3 Ngeo, float night) {
         s.albedo = baseLin * mix(0.8, 1.1, n);
         s.roughness = 0.8;
         h = n * 0.002;
+    } else if (mat == M_ROCK || mat == M_MOSSYROCK) {
+        float strata = sin(P.y * 7.0 + fbm3(P * 0.8, 3) * 6.0) * 0.5 + 0.5;
+        float n = fbm3(P * 2.5, 4);
+        vec2 w = worley2(P.xz * 1.7 + P.y * 1.3);
+        float crack = (1.0 - smoothstep(0.0, 0.035, w.y - w.x)) * smoothstep(0.35, 0.6, fbm3(P * 0.9, 2));
+        s.albedo = baseLin * mix(0.7, 1.15, n) * mix(0.88, 1.08, strata);
+        s.albedo *= mix(1.0, 0.6, crack);
+        s.roughness = 0.82;
+        h = n * 0.05 + strata * 0.02 - crack * 0.03;
+        s.ao = mix(1.0, 0.45, crack);
+        // wet + darker + algae near the waterline
+        float wet = smoothstep(0.75, 0.1, P.y);
+        s.albedo = mix(s.albedo, s.albedo * vec3(0.45, 0.48, 0.42), wet);
+        s.roughness = mix(s.roughness, 0.25, wet);
+        if (mat == M_MOSSYROCK) {
+            float moss = smoothstep(0.35, 0.75, Ngeo.y + (fbm3(P * 1.2, 3) - 0.5) * 0.8);
+            vec3 mc = srgbToLinear(vec3(0.20, 0.33, 0.10)) * mix(0.7, 1.2, vnoise3(P * 9.0));
+            s.albedo = mix(s.albedo, mc, moss);
+            s.roughness = mix(s.roughness, 0.95, moss);
+            h += moss * vnoise3(P * 14.0) * 0.02;
+        }
     } else if (mat == M_WATER) {
         s.albedo = baseLin * 0.3;
         s.roughness = 0.05;

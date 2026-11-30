@@ -376,7 +376,7 @@ Profile balusterProfile(float h) {
                                 {0.085f, 0.20f}, {0.105f, 0.32f}, {0.090f, 0.44f}, {0.055f, 0.56f},
                                 {0.042f, 0.64f}, {0.050f, 0.70f}, {0.075f, 0.74f}, {0.050f, 0.78f},
                                 {0.045f, 0.84f}, {0.070f, 0.90f}, {0.095f, 0.95f}, {0.095f, 1.00f}};
-    return scaled(catmullRom(c, 4), h, h);
+    return scaled(catmullRom(c, 2), h, h);
 }
 
 Profile urnProfile(float h) {
@@ -757,7 +757,7 @@ void balustrade(MeshSink& s, const glm::vec3& a, const glm::vec3& b, float h, co
                 false, true),
           frame, col, mat);
 
-    const MeshData bal = lathe(balusterProfile(h - plinthH - railH), 20, nullptr, true, true);
+    const MeshData bal = lathe(balusterProfile(h - plinthH - railH), 12, nullptr, true, true);
     const int n = std::max(1, static_cast<int>(L / spacing));
     const float step = L / n;
     for (int i = 0; i <= n; ++i) {
@@ -803,6 +803,18 @@ void urn(MeshSink& s, const glm::mat4& xf, float h, const glm::vec3& col, int ma
         return r * (1.0f + 0.06f * band * std::cos(a * 16.0f));
     };
     s.add(lathe(urnProfile(h), 48, gadroon), xf * T({0.0f, 0.06f * h, 0.0f}), col, mat);
+    for (float sx : {-1.0f, 1.0f}) {
+        Profile hp;
+        arc(hp, {0.0f, 0.0f}, 0.03f * h, 0.0f, 360.0f, 6);
+        std::vector<glm::vec3> path;
+        for (int k = 0; k <= 10; ++k) {
+            const float t = k / 10.0f * 3.6f;
+            path.push_back({sx * (0.2f + 0.06f * std::sin(t)) * h, (0.78f - 0.16f * t / 3.6f + 0.05f * std::cos(t)) * h, 0.0f});
+        }
+        s.add(sweep({{0.02f * h, -0.02f * h}, {0.02f * h, 0.02f * h}, {-0.02f * h, 0.02f * h}, {-0.02f * h, -0.02f * h}, {0.02f * h, -0.02f * h}},
+                    path, {0, 0, 1}, false, true),
+              xf * T({0.0f, 0.06f * h, 0.0f}), col, mat);
+    }
     if (flame) {
         Profile fp = catmullRom({{0.0f, 0.0f}, {0.07f, 0.06f}, {0.09f, 0.16f}, {0.06f, 0.28f},
                                  {0.03f, 0.38f}, {0.0f, 0.46f}},
@@ -818,34 +830,119 @@ void statue(MeshSink& s, const glm::mat4& xf, float h, const glm::vec3& col, int
             bool pedestal) {
     glm::mat4 base = xf;
     if (pedestal) {
-        const float pw = 0.42f * h * 0.55f;
-        s.add(box({-pw * 1.15f, 0.0f, -pw * 1.15f}, {pw * 1.15f, 0.22f, pw * 1.15f}), xf, col, mat);
-        s.add(box({-pw, 0.22f, -pw}, {pw, 0.95f * h * 0.55f, pw}), xf, col, mat);
-        s.add(box({-pw * 1.12f, 0.95f * h * 0.55f, -pw * 1.12f}, {pw * 1.12f, h * 0.55f + 0.05f, pw * 1.12f}),
-              xf, col, mat);
-        base = xf * T({0.0f, h * 0.55f + 0.05f, 0.0f});
+        // molded pedestal: plinth, base moldings, die with a recessed panel, cornice
+        const float ph = h * 0.55f, pw = 0.25f * h;
+        s.add(box({-pw * 1.3f, 0.0f, -pw * 1.3f}, {pw * 1.3f, ph * 0.1f, pw * 1.3f}), xf, col, mat);
+        s.add(box({-pw * 1.18f, ph * 0.1f, -pw * 1.18f}, {pw * 1.18f, ph * 0.16f, pw * 1.18f}), xf, col, mat);
+        s.add(box({-pw * 1.08f, ph * 0.16f, -pw * 1.08f}, {pw * 1.08f, ph * 0.2f, pw * 1.08f}), xf, col, mat);
+        s.add(box({-pw, ph * 0.2f, -pw}, {pw, ph * 0.84f, pw}), xf, col, mat);
+        for (int f = 0; f < 4; ++f)
+            s.add(box({-pw * 0.7f, ph * 0.3f, pw - 0.005f}, {pw * 0.7f, ph * 0.74f, pw + 0.025f}),
+                  xf * Ry(f * 90.0f), col, mat, false);
+        s.add(box({-pw * 1.1f, ph * 0.84f, -pw * 1.1f}, {pw * 1.1f, ph * 0.9f, pw * 1.1f}), xf, col, mat);
+        s.add(box({-pw * 1.22f, ph * 0.9f, -pw * 1.22f}, {pw * 1.22f, ph, pw * 1.22f}), xf, col, mat);
+        base = xf * T({0.0f, ph, 0.0f});
     }
-    // Draped figure as a lathe with asymmetric drapery folds.
-    std::vector<glm::vec2> c = {{0.20f, 0.00f}, {0.19f, 0.06f}, {0.16f, 0.20f}, {0.135f, 0.42f},
-                                {0.14f, 0.52f}, {0.115f, 0.60f}, {0.135f, 0.70f}, {0.16f, 0.78f},
-                                {0.17f, 0.81f}, {0.08f, 0.85f}, {0.045f, 0.87f}, {0.0f, 0.875f}};
-    const float sd = seed;
-    RadiusFn drape = [sd](float a, float y, float r) {
-        const float folds = 0.06f * std::sin(a * 11.0f + y * 9.0f + sd) * std::max(0.0f, 0.7f - y);
-        const float lean = 0.12f * std::cos(a - sd) * std::sin(y * 4.0f + sd);
-        const float flat = 1.0f - 0.18f * std::abs(std::sin(a));  // thinner front-to-back
-        return r * flat * (1.0f + folds + lean);
+    // ---- a classical figure in contrapposto (all sizes relative to figure height h)
+    auto rnd = [seed](float k) {
+        const float v = std::sin(seed * 12.9898f + k * 78.233f) * 43758.5453f;
+        return v - std::floor(v);
     };
-    const float fh = h;
-    MeshData body = lathe(scaled(catmullRom(c, 4), fh, fh), 40, drape, true, false);
-    s.add(body, base, col, mat);
-    MeshData head = blob(0.07f * fh, 2, 0.08f, 3.0f, seed);
-    s.add(head, base * T({0.0f, 0.93f * fh, 0.01f * fh}), col, mat);
-    // arms
-    MeshData arm = lathe(scaled(Profile{{0.04f, 0.0f}, {0.035f, 0.18f}, {0.03f, 0.34f}}, fh, fh), 12);
-    const float raise = std::fmod(seed * 37.0f, 60.0f) - 10.0f;
-    s.add(arm, base * T({0.15f * fh, 0.80f * fh, 0.0f}) * Rz(160.0f + raise * 0.3f) * Rx(-20.0f), col, mat);
-    s.add(arm, base * T({-0.15f * fh, 0.80f * fh, 0.0f}) * Rz(-150.0f - raise) * Rx(-35.0f), col, mat);
+    auto tube3 = [&](std::vector<glm::vec3> pts, std::vector<float> radii, int segs) {
+        MeshData m;
+        // reuse sweep-free tube: chain of lathe-like cylinders via short segments
+        for (size_t i = 0; i + 1 < pts.size(); ++i) {
+            const glm::vec3 a = pts[i] * h, b2 = pts[i + 1] * h;
+            const glm::vec3 d = b2 - a;
+            const float len = glm::length(d);
+            if (len < 1e-5f) continue;
+            const glm::vec3 y = d / len;
+            const glm::vec3 x = glm::normalize(glm::cross(std::abs(y.y) < 0.95f ? glm::vec3(0, 1, 0) : glm::vec3(1, 0, 0), y));
+            const glm::vec3 z = glm::cross(x, y);
+            glm::mat4 M(1.0f);
+            M[0] = glm::vec4(x, 0.0f);
+            M[1] = glm::vec4(y, 0.0f);
+            M[2] = glm::vec4(z, 0.0f);
+            M[3] = glm::vec4(a, 1.0f);
+            Profile p = {{radii[i] * h, 0.0f}, {radii[i + 1] * h, len}};
+            appendMesh(m, transformMesh(lathe(p, segs, nullptr, i == 0, true), M));
+            // joint sphere
+            appendMesh(m, transformMesh(icosphere(1), T(b2) * S(glm::vec3(radii[i + 1] * h))));
+        }
+        return m;
+    };
+    const bool robe = rnd(1.0f) < 0.55f;
+    const float lean = (rnd(2.0f) - 0.5f) * 0.05f;
+    const float side = rnd(3.0f) < 0.5f ? 1.0f : -1.0f;  // which leg carries the weight
+    MeshData fig;
+    // legs: weight leg straight, free leg bent forward
+    for (float sx : {-1.0f, 1.0f}) {
+        const bool free = sx == side;
+        const glm::vec3 hip(sx * 0.055f, 0.49f, 0.0f);
+        const glm::vec3 knee(sx * 0.062f, 0.265f, free ? 0.045f : 0.0f);
+        const glm::vec3 ankle(sx * 0.07f, 0.04f, free ? -0.01f : 0.0f);
+        appendMesh(fig, tube3({hip, knee, ankle}, {0.05f, 0.036f, 0.022f}, 10));
+        appendMesh(fig, transformMesh(blob(1.0f, 1, 0.05f, 2.0f, sx), T(ankle * h + glm::vec3(0, -0.02f * h, 0.04f * h)) *
+                                                                    S(glm::vec3(0.028f, 0.018f, 0.07f) * h)));
+    }
+    // torso (flattened front-to-back), shoulders, neck
+    {
+        Profile tp = catmullRom({{0.082f, 0.47f}, {0.088f, 0.52f}, {0.07f, 0.6f}, {0.086f, 0.70f}, {0.098f, 0.77f},
+                                 {0.07f, 0.81f}, {0.03f, 0.83f}, {0.026f, 0.86f}},
+                                3);
+        MeshData torso = lathe(scaled(tp, h, h), 20, nullptr, true, true);
+        appendMesh(fig, transformMesh(torso, T({lean * h, 0.0f, 0.0f}) * S({1.0f, 1.0f, 0.68f})));
+    }
+    // head with hair
+    const glm::vec3 headC(lean * 0.5f, 0.905f, 0.005f);
+    appendMesh(fig, transformMesh(blob(1.0f, 2, 0.04f, 2.5f, seed), T(headC * h) * S(glm::vec3(0.048f, 0.06f, 0.055f) * h)));
+    appendMesh(fig, transformMesh(blob(1.0f, 2, 0.25f, 5.0f, seed + 3.0f),
+                                  T((headC + glm::vec3(0, 0.022f, -0.012f)) * h) * S(glm::vec3(0.054f, 0.05f, 0.056f) * h)));
+    // arms: one raised (torch / laurel / staff), one lowered holding the drapery
+    {
+        const float up = 0.35f + rnd(4.0f) * 0.5f;
+        const glm::vec3 sh1(side * 0.105f, 0.785f, 0.0f), sh2(-side * 0.105f, 0.785f, 0.0f);
+        const glm::vec3 el1 = sh1 + glm::vec3(side * 0.07f, 0.06f * up, 0.05f);
+        const glm::vec3 wr1 = el1 + glm::vec3(side * 0.03f, 0.13f * up + 0.02f, 0.04f);
+        const glm::vec3 el2 = sh2 + glm::vec3(-side * 0.035f, -0.14f, 0.02f);
+        const glm::vec3 wr2 = el2 + glm::vec3(side * 0.01f, -0.12f, 0.06f);
+        appendMesh(fig, tube3({sh1, el1, wr1}, {0.03f, 0.024f, 0.017f}, 8));
+        appendMesh(fig, tube3({sh2, el2, wr2}, {0.03f, 0.024f, 0.017f}, 8));
+        appendMesh(fig, transformMesh(blob(1.0f, 1, 0.1f, 2.0f, seed), T(wr1 * h) * S(glm::vec3(0.022f, 0.03f, 0.02f) * h)));
+        appendMesh(fig, transformMesh(blob(1.0f, 1, 0.1f, 2.0f, seed + 1.0f), T(wr2 * h) * S(glm::vec3(0.022f, 0.03f, 0.02f) * h)));
+        const float attr = rnd(5.0f);
+        if (attr < 0.35f) {  // staff / spear
+            appendMesh(fig, tube3({wr1 + glm::vec3(0, -0.45f, 0), wr1 + glm::vec3(0, 0.25f, 0)}, {0.008f, 0.008f}, 6));
+        } else if (attr < 0.65f) {  // torch
+            appendMesh(fig, tube3({wr1 + glm::vec3(0, -0.06f, 0), wr1 + glm::vec3(0, 0.1f, 0)}, {0.01f, 0.018f}, 6));
+            appendMesh(fig, transformMesh(blob(1.0f, 1, 0.4f, 3.0f, seed), T((wr1 + glm::vec3(0, 0.14f, 0)) * h) * S(glm::vec3(0.03f, 0.05f, 0.03f) * h)));
+        } else {  // laurel wreath held high
+            std::vector<glm::vec3> ring;
+            for (int k = 0; k <= 12; ++k) {
+                const float a = k / 12.0f * 6.2831853f;
+                ring.push_back(wr1 + glm::vec3(std::cos(a) * 0.04f, 0.05f + std::sin(a) * 0.04f, 0.0f));
+            }
+            appendMesh(fig, tube3(ring, std::vector<float>(ring.size(), 0.007f), 5));
+        }
+    }
+    // drapery: a long robe with folds, or a cloak falling from one shoulder
+    if (robe) {
+        Profile rp = catmullRom({{0.10f, 0.03f}, {0.115f, 0.12f}, {0.105f, 0.3f}, {0.095f, 0.45f}, {0.08f, 0.6f}, {0.0f, 0.62f}}, 3);
+        const float sd = seed;
+        RadiusFn folds = [sd, h](float a, float y, float r) {
+            const float t = y / h;
+            return r * (1.0f + 0.07f * std::sin(a * 9.0f + t * 6.0f + sd) * (0.65f - t) + 0.04f * std::sin(a * 23.0f + sd));
+        };
+        MeshData rm = lathe(scaled(rp, h, h), 36, folds, false, false);
+        appendMesh(fig, transformMesh(rm, S({1.0f, 1.0f, 0.8f})));
+    } else {
+        std::vector<glm::vec3> cloak = {{-side * 0.09f, 0.78f, -0.03f}, {-side * 0.07f, 0.6f, -0.06f}, {-side * 0.02f, 0.42f, -0.07f},
+                                        {side * 0.05f, 0.3f, -0.05f}};
+        appendMesh(fig, tube3(cloak, {0.04f, 0.05f, 0.055f, 0.03f}, 10));
+        Profile lp = {{0.09f, 0.4f}, {0.088f, 0.5f}, {0.0f, 0.52f}};
+        appendMesh(fig, lathe(scaled(lp, h, h), 20, nullptr, false, false));
+    }
+    s.add(fig, base, col, mat);
 }
 
 glm::vec3 lampPost(MeshSink& s, const glm::mat4& xf, float h) {
@@ -981,6 +1078,73 @@ void orangeTreeBox(MeshSink& s, const glm::mat4& xf, float seed) {
               xf * T({std::cos(a) * 0.7f, h + 1.65f + yy, std::sin(a) * 0.7f}) * S(glm::vec3(0.055f)),
               {0.95f, 0.45f, 0.06f}, matId(WorldMaterial::Plain), false);
     }
+}
+
+MeshData hippedRoof(float w, float d, float h, float inset) {
+    MeshData m;
+    const float hw = w * 0.5f, hd = d * 0.5f;
+    inset = std::min(inset, hw);
+    const glm::vec3 a(-hw, 0, -hd), b(hw, 0, -hd), c(hw, 0, hd), e(-hw, 0, hd);
+    const glm::vec3 r0(-hw + inset, h, 0), r1(hw - inset, h, 0);
+    auto tri = [&](glm::vec3 p0, glm::vec3 p1, glm::vec3 p2) {
+        const glm::vec3 n = glm::normalize(glm::cross(p1 - p0, p2 - p0));
+        const uint32_t base = static_cast<uint32_t>(m.vertices.size());
+        for (const glm::vec3& p : {p0, p1, p2}) m.vertices.push_back({p, n, {p.x, p.z + p.y}});
+        m.indices.insert(m.indices.end(), {base, base + 1, base + 2});
+    };
+    tri(e, c, r1); tri(e, r1, r0);   // +Z slope
+    tri(b, a, r0); tri(b, r0, r1);   // -Z slope
+    tri(c, b, r1);                    // +X hip
+    tri(a, e, r0);                    // -X hip
+    for (Vertex& v : m.vertices) (void)v;
+    // outward normals: every face should point away from the footprint center
+    for (size_t t = 0; t + 2 < m.indices.size(); t += 3) {
+        Vertex& v0 = m.vertices[m.indices[t]];
+        Vertex& v1 = m.vertices[m.indices[t + 1]];
+        Vertex& v2 = m.vertices[m.indices[t + 2]];
+        const glm::vec3 cen = (v0.position + v1.position + v2.position) / 3.0f;
+        glm::vec3 n = glm::normalize(glm::cross(v1.position - v0.position, v2.position - v0.position));
+        if (glm::dot(n, cen - glm::vec3(0, -h, 0)) < 0.0f) {
+            std::swap(m.indices[t + 1], m.indices[t + 2]);
+            n = -n;
+        }
+        v0.normal = v1.normal = v2.normal = n;
+    }
+    m.computeBounds();
+    return m;
+}
+
+MeshData prism(const std::vector<glm::vec2>& o, float y0, float y1) {
+    MeshData m;
+    const size_t n = o.size();
+    if (n < 3) return m;
+    glm::vec2 c(0.0f);
+    for (const glm::vec2& p : o) c += p;
+    c /= static_cast<float>(n);
+    for (size_t i = 0; i < n; ++i) {
+        const glm::vec2 a = o[i], b = o[(i + 1) % n];
+        glm::vec2 e = b - a;
+        glm::vec3 nrm = glm::normalize(glm::vec3(e.y, 0.0f, -e.x));
+        if (glm::dot(glm::vec2(nrm.x, nrm.z), (a + b) * 0.5f - c) < 0.0f) nrm = -nrm;
+        const uint32_t base = static_cast<uint32_t>(m.vertices.size());
+        m.vertices.push_back({{a.x, y0, a.y}, nrm, {0, 0}});
+        m.vertices.push_back({{b.x, y0, b.y}, nrm, {1, 0}});
+        m.vertices.push_back({{b.x, y1, b.y}, nrm, {1, 1}});
+        m.vertices.push_back({{a.x, y1, a.y}, nrm, {0, 1}});
+        m.indices.insert(m.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+    }
+    for (int cap = 0; cap < 2; ++cap) {
+        const float y = cap ? y1 : y0;
+        const glm::vec3 nrm(0, cap ? 1.0f : -1.0f, 0);
+        const uint32_t base = static_cast<uint32_t>(m.vertices.size());
+        m.vertices.push_back({{c.x, y, c.y}, nrm, {0.5f, 0.5f}});
+        for (const glm::vec2& p : o) m.vertices.push_back({{p.x, y, p.y}, nrm, {p.x, p.y}});
+        for (uint32_t i = 0; i < n; ++i)
+            m.indices.insert(m.indices.end(), {base, base + 1 + i, base + 1 + static_cast<uint32_t>((i + 1) % n)});
+    }
+    orientTriangles(m);
+    m.computeBounds();
+    return m;
 }
 
 }  // namespace arch

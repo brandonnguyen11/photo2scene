@@ -183,6 +183,10 @@ bool App::init(const AppOptions& options) {
     if (options.preset >= 0) renderer_.modern.applyPreset(options.preset);
     renderer_.modern.settings.debugView = options.debugView;
     renderer_.settings.modern = !options.classic;
+    if (options.walk) {
+        toggleWalkMode();
+        walkMode_.autoForward = options.walkForward;
+    }
     if (options.photoDemo > -1.5f) {
         togglePhotoMode();
         if (options.photoDemo >= 0.0f) photoMode_.debugShoot(options.photoDemo);
@@ -246,7 +250,10 @@ void App::run() {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
         handleInput(dt);
-        if (photoMode_.active()) {
+        if (walkMode_.active()) {
+            walkMode_.update(dt, static_cast<float>(now), camera_, world_, window_);
+            walkMode_.drawHud(static_cast<float>(now));
+        } else if (photoMode_.active()) {
             photoMode_.update(dt, static_cast<float>(now), camera_, world_.terrain(), renderer_.modern.settings,
                               renderer_.modern.focusProbeDistance);
             photoMode_.drawOverlay(static_cast<float>(now));
@@ -292,6 +299,8 @@ void App::run() {
             }
             if (++smokeFrames == options_.warmupFrames) {
                 saveScreenshot(fbW, fbH, options_.screenshotPath);
+                if (walkMode_.active())
+                    std::printf("[walk] feet at (%.2f, %.2f, %.2f)\n", walkMode_.feet().x, walkMode_.feet().y, walkMode_.feet().z);
                 const FrameStats& st = renderer_.modern.stats;
                 std::printf("[perf] gpu %.2f ms | cpu %.2f ms | render %dx%d | tris main %zu shadow %zu | "
                             "world %zu tris | lights %d\n",
@@ -364,9 +373,17 @@ void App::frameWorldView() {
         yaw = glm::radians(180.0f);
         pitch = glm::radians(4.0f);
     } else if (currentWorldId_ == "forest") {
-        target = {0.0f, 1.5f, 2.0f};
-        dist = 20.0f;
-        pitch = glm::radians(6.0f);
+        // from the clearing toward the lake and the castle's hill
+        target = {-15.0f, 9.0f, -190.0f};
+        dist = 200.0f;
+        yaw = glm::radians(6.0f);
+        pitch = glm::radians(1.5f);
+    } else if (currentWorldId_ == "royal_garden") {
+        // from the ornamental garden toward the château, the Loire beyond
+        target = {-34.0f, 9.0f, -37.0f};
+        dist = 150.0f;
+        yaw = glm::radians(205.0f);
+        pitch = glm::radians(14.0f);
     } else {
         // yaw=180 puts the eye on −Z looking toward +Z (palace / fountain axis).
         target = {0.0f, 1.8f, 6.0f};
@@ -374,9 +391,10 @@ void App::frameWorldView() {
         yaw = glm::radians(180.0f);
         pitch = glm::radians(7.0f);
     }
-    if (currentWorldId_ != "versailles") target.y = world_.terrain().heightAt(target.x, target.z) + 1.6f;
+    if (currentWorldId_ != "versailles" && currentWorldId_ != "royal_garden" && currentWorldId_ != "forest")
+        target.y = world_.terrain().heightAt(target.x, target.z) + 1.6f;
     camera_.setHome(target, dist, yaw, pitch, 55.0f);
-    camera_.farPlane = currentWorldId_ == "versailles" ? 3000.0f : 1500.0f;
+    camera_.farPlane = currentWorldId_ == "beach" ? 2500.0f : 3200.0f;
     camera_.nearPlane = 0.1f;
     camera_.reset();
 }
@@ -681,7 +699,20 @@ void App::onFileDrop(int count, const char** paths) {
 // ===========================================================================
 // Input
 // ===========================================================================
+void App::toggleWalkMode() {
+    if (walkMode_.active()) {
+        walkMode_.exit(camera_, window_);
+        setStatus(StatusLevel::Info, "Left walk mode.");
+    } else {
+        if (photoMode_.active()) photoMode_.exit(camera_, renderer_.modern.settings);
+        if (!immersiveMode_) return;
+        walkMode_.enter(camera_, world_, options_.screenshotPath.empty() ? window_ : nullptr);
+        setStatus(StatusLevel::Info, walkMode_.takeStatus());
+    }
+}
+
 void App::togglePhotoMode() {
+    if (walkMode_.active()) walkMode_.exit(camera_, window_);
     if (photoMode_.active()) {
         photoMode_.exit(camera_, renderer_.modern.settings);
         setStatus(StatusLevel::Info, "Left drone photo mode.");
@@ -696,12 +727,16 @@ void App::handleInput(float dt) {
     bool escapeConsumed = false;
     if (!io.WantTextInput) {
         if (ImGui::IsKeyPressed(ImGuiKey_F, false)) togglePhotoMode();
+        if (ImGui::IsKeyPressed(ImGuiKey_G, false)) toggleWalkMode();
         if (photoMode_.active() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             togglePhotoMode();
             escapeConsumed = true;
+        } else if (walkMode_.active() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+            toggleWalkMode();
+            escapeConsumed = true;
         }
     }
-    if (photoMode_.active()) return;  // the drone owns mouse + keyboard
+    if (photoMode_.active() || walkMode_.active()) return;  // the drone / walker owns input
     int winW = 0, winH = 0;
     glfwGetWindowSize(window_, &winW, &winH);
 

@@ -112,4 +112,9 @@ void topiaryBall(MeshSink& s, const glm::mat4& xf, float stemH, float r, const g
                  const glm::vec3& potCol);
 void orangeTreeBox(MeshSink& s, const glm::mat4& xf, float seed);
 
+// Roof prisms (ridge along local X), sitting on y = 0 over a w x d footprint.
+MeshData hippedRoof(float w, float d, float h, float hipInset);
+// Extruded convex polygon (XZ outline) from y0 to y1 with caps.
+MeshData prism(const std::vector<glm::vec2>& outline, float y0, float y1);
+
 }  // namespace arch
