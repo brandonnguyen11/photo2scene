@@ -23,6 +23,10 @@ struct DepthJobResult {
     std::string error;       // human-readable failure reason
     std::string log;         // full stdout/stderr of the Python process
     double seconds = 0.0;    // wall-clock time including Python start-up
+    // Full-3D completion job (ai/image_to_3d.py, TripoSR): a closed 360-degree textured mesh.
+    bool full3d = false;     // this result comes from the full-3D job
+    std::string objPath;     // <name>_full3d.obj (+Y up, the photo camera looks down -Z)
+    std::string texPath;     // <name>_full3d.png atlas
 };
 
 struct DepthEstimatorConfig {
@@ -32,6 +36,7 @@ struct DepthEstimatorConfig {
     std::string device = "auto";   // auto | cpu | cuda | mps
     std::string model = "small";   // small | base | large
     bool dummy = false;      // synthetic depth, no model (pipeline testing)
+    bool full3d = true;      // after depth, predict the hidden back with TripoSR (ai/image_to_3d.py)
 };
 
 class DepthEstimator {
@@ -42,6 +47,8 @@ public:
 
     // Returns false if a job is already running.
     bool start(const std::string& imagePath);
+    // Full-3D completion from the preprocessed photo + subject matte of a finished depth job.
+    bool startFull3D(const std::string& rgbPath, const std::string& maskPath, const std::string& stem);
     bool busy() const { return state_.load() == DepthJobState::Running; }
     double elapsedSeconds() const;
 
@@ -50,6 +57,9 @@ public:
 
 private:
     static DepthJobResult runJob(DepthEstimatorConfig cfg, std::string imagePath);
+    static DepthJobResult runFull3DJob(DepthEstimatorConfig cfg, std::string rgbPath, std::string maskPath,
+                                       std::string stem);
+    template <class F> bool launch(F job);
 
     std::thread worker_;
     std::atomic<DepthJobState> state_{DepthJobState::Idle};

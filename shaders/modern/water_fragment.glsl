@@ -106,8 +106,12 @@ void main() {
     vec2 uv = pixel / uResolution;
     float noise = ign(pixel + uFrame * 5.588238);
 
+    // Ripple strength follows the body's wave scale: an ocean or river is choppy, a fountain
+    // basin is nearly a mirror. (Ocean-strength ripples on a small basin spread a low sun's
+    // glitter over half the pool, which TAA averages into a flat grey sheet.)
+    float chop = mix(0.22, 1.0, smoothstep(0.03, 0.45, uWaveScale));
     vec3 N = normalize(vNormal);
-    vec3 dn = detailNormal(vWorldPos.xz, vTime);
+    vec3 dn = detailNormal(vWorldPos.xz, vTime) * chop;
     N = normalize(vec3(N.x + dn.x, N.y, N.z + dn.z));
     vec3 V = normalize(uCameraPos - vWorldPos);
     float NoV = max(dot(N, V), 1e-3);
@@ -154,6 +158,8 @@ void main() {
         float NoL = saturate(dot(N, L));
         float D = D_GGX(saturate(dot(N, H)), 0.03);
         float Vis = V_SmithGGXCorrelated(NoV, NoL, 0.03);
+        // calm water: a compact sun image instead of a sheet of sub-pixel glints
+        D = mix(D * 0.35, D, chop);
         float sh = shadowCSM(vWorldPos, vec3(0, 1, 0), 1.0, waterZ, noise);
         vec3 Fs = F_Schlick(vec3(0.02), saturate(dot(V, H)));
         color += min(D * Vis * Fs * NoL, vec3(60.0)) * uSunRadiance * sh;

@@ -4,7 +4,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 #include <limits>
+#include <sstream>
+#include <unordered_map>
 
 void MeshData::computeBounds() {
     if (vertices.empty()) {
@@ -217,7 +221,7 @@ MeshData makeGridMesh(float size, int resolution) {
             const uint32_t i1 = i0 + 1;
             const uint32_t i2 = i0 + static_cast<uint32_t>(resolution);
             const uint32_t i3 = i2 + 1;
-            m.indices.insert(m.indices.end(), {i0, i2, i1, i1, i2, i3});
+            m.indices.insert(m.indices.end(), {i0, i1, i2, i1, i3, i2});
         }
     }
     m.computeBounds();
@@ -311,7 +315,7 @@ MeshData makeDiscMesh(float radius, int rings, int segments) {
     for (int i = 0; i < segments; ++i) {
         const uint32_t i0 = 1 + static_cast<uint32_t>(i);
         const uint32_t i1 = 1 + static_cast<uint32_t>((i + 1) % segments);
-        m.indices.insert(m.indices.end(), {0, i0, i1});
+        m.indices.insert(m.indices.end(), {0, i1, i0});  // CCW seen from +Y (matches the normal)
     }
     for (int r = 1; r < rings; ++r) {
         const uint32_t base0 = 1 + static_cast<uint32_t>((r - 1) * segments);
@@ -321,9 +325,96 @@ MeshData makeDiscMesh(float radius, int rings, int segments) {
             const uint32_t i1 = base0 + static_cast<uint32_t>((i + 1) % segments);
             const uint32_t i2 = base1 + static_cast<uint32_t>(i);
             const uint32_t i3 = base1 + static_cast<uint32_t>((i + 1) % segments);
-            m.indices.insert(m.indices.end(), {i0, i2, i1, i1, i2, i3});
+            m.indices.insert(m.indices.end(), {i0, i1, i2, i1, i3, i2});
         }
     }
     m.computeBounds();
     return m;
+}
+
+bool loadObjMesh(const std::string& path, MeshData& out, std::string* error) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) {
+        if (error) *error = "Could not open " + path;
+        return false;
+    }
+    std::string buf((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    std::vector<glm::vec3> P, N;
+    std::vector<glm::vec2> T;
+    std::unordered_map<uint64_t, uint32_t> remap;
+    out = MeshData{};
+    bool hasNormals = true;
+    const char* p = buf.c_str();
+    const char* end = p + buf.size();
+    auto readF = [&](const char*& s) {
+        char* e = nullptr;
+        const float v = std::strtof(s, &e);
+        s = e;
+        return v;
+    };
+    auto corner = [&](const char*& s, uint32_t& idx) -> bool {
+        while (*s == ' ' || *s == '\t') ++s;
+        if (*s == '\n' || *s == '\r' || *s == 0) return false;
+        char* e = nullptr;
+        long vi = std::strtol(s, &e, 10), ti = 0, ni = 0;
+        s = e;
+        if (*s == '/') {
+            ++s;
+            if (*s != '/') { ti = std::strtol(s, &e, 10); s = e; }
+            if (*s == '/') { ++s; ni = std::strtol(s, &e, 10); s = e; }
+        }
+        auto fix = [](long i, size_t n) { return i < 0 ? static_cast<long>(n) + i : i - 1; };
+        vi = fix(vi, P.size());
+        ti = ti ? fix(ti, T.size()) : -1;
+        ni = ni ? fix(ni, N.size()) : -1;
+        if (vi < 0 || vi >= static_cast<long>(P.size())) return false;
+        if (ni < 0) hasNormals = false;
+        const uint64_t key = (static_cast<uint64_t>(vi) << 42) ^ (static_cast<uint64_t>(ti + 1) << 21) ^ static_cast<uint64_t>(ni + 1);
+        auto it = remap.find(key);
+        if (it != remap.end()) { idx = it->second; return true; }
+        Vertex v;
+        v.position = P[vi];
+        if (ti >= 0 && ti < static_cast<long>(T.size())) v.uv = glm::vec2(T[ti].x, 1.0f - T[ti].y);
+        if (ni >= 0 && ni < static_cast<long>(N.size())) v.normal = N[ni];
+        idx = static_cast<uint32_t>(out.vertices.size());
+        out.vertices.push_back(v);
+        remap.emplace(key, idx);
+        return true;
+    };
+    while (p < end) {
+        const char* line = p;
+        while (p < end && *p != '\n') ++p;
+        const char* s = line;
+        if (s[0] == 'v' && s[1] == ' ') {
+            s += 2;
+            const float x = readF(s), y = readF(s), z = readF(s);
+            P.emplace_back(x, y, z);
+        } else if (s[0] == 'v' && s[1] == 't') {
+            s += 2;
+            const float u = readF(s), v = readF(s);
+            T.emplace_back(u, v);
+        } else if (s[0] == 'v' && s[1] == 'n') {
+            s += 2;
+            const float x = readF(s), y = readF(s), z = readF(s);
+            N.emplace_back(x, y, z);
+        } else if (s[0] == 'f' && s[1] == ' ') {
+            s += 2;
+            uint32_t first = 0, prev = 0, cur = 0;
+            int k = 0;
+            while (s < p && corner(s, cur)) {
+                if (k >= 2) out.indices.insert(out.indices.end(), {first, prev, cur});
+                if (k == 0) first = cur;
+                prev = cur;
+                ++k;
+            }
+        }
+        ++p;
+    }
+    if (out.indices.empty()) {
+        if (error) *error = "No faces in " + path;
+        return false;
+    }
+    if (!hasNormals) out.computeNormals();
+    out.computeBounds();
+    return true;
 }

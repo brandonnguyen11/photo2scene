@@ -183,6 +183,16 @@ bool App::init(const AppOptions& options) {
     if (options.preset >= 0) renderer_.modern.applyPreset(options.preset);
     renderer_.modern.settings.debugView = options.debugView;
     renderer_.settings.modern = !options.classic;
+    if (options.hasCam) {
+        camera_.setHome({options.cam[0], options.cam[1], options.cam[2]}, options.cam[5],
+                        glm::radians(options.cam[3]), glm::radians(options.cam[4]), 55.0f);
+        camera_.reset();
+    }
+    if (options.hasPlace) {
+        customPlace_ = placeSnapY_ = true;
+        placePos_ = {options.place[0], 0.0f, options.place[1]};
+        placeYawDeg_ = options.place[2];
+    }
     if (options.walk) {
         toggleWalkMode();
         walkMode_.autoForward = options.walkForward;
@@ -190,11 +200,6 @@ bool App::init(const AppOptions& options) {
     if (options.photoDemo > -1.5f) {
         togglePhotoMode();
         if (options.photoDemo >= 0.0f) photoMode_.debugShoot(options.photoDemo);
-    }
-    if (options.hasCam) {
-        camera_.setHome({options.cam[0], options.cam[1], options.cam[2]}, options.cam[5],
-                        glm::radians(options.cam[3]), glm::radians(options.cam[4]), 55.0f);
-        camera_.reset();
     }
 
     if (!options.imagePath.empty()) {
@@ -250,6 +255,7 @@ void App::run() {
         ImGui_ImplGlfw_NewFrame();
         ImGui::NewFrame();
         handleInput(dt);
+        if (!walkMode_.active() && !photoMode_.active()) keepCameraAboveGround();
         if (walkMode_.active()) {
             walkMode_.update(dt, static_cast<float>(now), camera_, world_, window_);
             walkMode_.drawHud(static_cast<float>(now));
@@ -262,6 +268,7 @@ void App::run() {
         } else if (showUI_) {
             drawUI();
         }
+        drawPlaceHud();
         if (rebuildRequested_) {
             rebuildRequested_ = false;
             rebuildMesh();
@@ -303,9 +310,11 @@ void App::run() {
                     std::printf("[walk] feet at (%.2f, %.2f, %.2f)\n", walkMode_.feet().x, walkMode_.feet().y, walkMode_.feet().z);
                 const FrameStats& st = renderer_.modern.stats;
                 std::printf("[perf] gpu %.2f ms | cpu %.2f ms | render %dx%d | tris main %zu shadow %zu | "
-                            "world %zu tris | lights %d\n",
+                            "world %zu tris | lights %d | colliders %zu\n",
                             renderer_.gpuFrameMs(), cpuFrameMs_, st.renderW, st.renderH, st.trianglesMain,
-                            st.trianglesShadow, world_.triangleCount(), st.pointLights);
+                            st.trianglesShadow, world_.triangleCount(), st.pointLights, world_.collision().size());
+                if (scene_.photo().visible && immersiveMode_)
+                    std::printf("[subject] feet at (%.2f, %.2f, %.2f)\n", placedPos_.x, placedPos_.y, placedPos_.z);
                 if (options_.exportOriginalView) exportOriginalViewRenders();
                 glfwSetWindowShouldClose(window_, GLFW_TRUE);
             }
@@ -347,6 +356,8 @@ bool App::loadWorld(const std::string& worldId) {
     }
     currentWorldId_ = worldId;
     immersiveMode_ = true;
+    placeMode_ = false;
+    customPlace_ = false;
     scene_.showGround = false;  // world provides terrain
     lighting_.settings.specularStrength = 0.12f;
     for (auto& p : lighting_.settings.points) p.enabled = false;
@@ -475,7 +486,24 @@ void App::placePhotoInWorld() {
     }
 
     glm::vec3 pos = spot.position;
-    pos.y = world_.terrain().heightAt(pos.x, pos.z);
+    float yawDeg = spot.facingYawDeg;
+    if (customPlace_) {
+        pos = placePos_;
+        yawDeg = placeYawDeg_;
+    }
+    // Stand on whatever is there: terrain, or a deck / terrace / step within 3 m above it
+    // (the beach spot is on the pier; terrain height alone would bury the subject in it).
+    // A position picked with the mouse already lies on the surface that was clicked.
+    if (!customPlace_ || placeSnapY_) {
+        const float t = world_.terrain().heightAt(pos.x, pos.z);
+        pos.y = world_.collision().groundHeight(pos.x, pos.z, t + 2.5f, 0.5f, t);
+    }
+    {
+        glm::vec3 fitted = pos;  // never inside a rock, wall, trunk or statue
+        if (fitSubjectAt(fitted)) pos = fitted;
+    }
+    placedPos_ = pos;
+    placedYawDeg_ = yawDeg;
 
     const float height = std::max(scene_.boundsMax().y - scene_.boundsMin().y, 0.15f);
     const float scale = photoHeightM_ / height;
@@ -484,7 +512,7 @@ void App::placePhotoInWorld() {
                           0.5f * (scene_.boundsMin().z + scene_.boundsMax().z));
 
     glm::mat4 model = glm::translate(glm::mat4(1.0f), pos);
-    model = glm::rotate(model, glm::radians(spot.facingYawDeg), glm::vec3(0, 1, 0));
+    model = glm::rotate(model, glm::radians(yawDeg), glm::vec3(0, 1, 0));
     // Recon "front" faces the camera (+Z); flip so the person faces along the spot yaw.
     model = glm::rotate(model, glm::radians(180.0f), glm::vec3(0, 1, 0));
     model = glm::scale(model, glm::vec3(scale));
@@ -512,8 +540,28 @@ void App::pollDepthJob() {
     DepthJobResult r;
     if (!depthEstimator_.poll(r)) return;
 
-    depthSeconds_ = r.seconds;
     lastLog_ = r.log;
+    if (r.full3d) {
+        if (!r.ok) {
+            setStatus(StatusLevel::Error, "Full-3D completion failed (depth relief kept): " + r.error);
+            return;
+        }
+        std::string e;
+        ImageRGBA tex;
+        if (!loadObjMesh(r.objPath, full3dMesh_, &e) || !ImageLoader::loadRGBA(r.texPath, tex, &e)) {
+            setStatus(StatusLevel::Error, "Could not load the full-3D mesh: " + e);
+            return;
+        }
+        full3dTex_.create(tex);
+        full3dReady_ = true;
+        rebuildMesh();
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), "AI full-3D model ready (%zu triangles, %.1f s). Toggle it under Subject & solid body.",
+                      full3dMesh_.triangleCount(), r.seconds);
+        setStatus(StatusLevel::Success, buf);
+        return;
+    }
+    depthSeconds_ = r.seconds;
     if (!r.ok) {
         setStatus(StatusLevel::Error, "Depth estimation failed: " + r.error);
         return;
@@ -556,12 +604,22 @@ void App::pollDepthJob() {
         if (ImageLoader::loadRGBA(r.albedoPath, photoAlbedo_, &e2)) photoAlbedoTex_.create(photoAlbedo_);
         else photoAlbedo_ = ImageRGBA{};
     }
+    full3dReady_ = false;
+    full3dMesh_ = MeshData{};
+    full3dTex_.destroy();
     depthPathInput_ = r.depthPath;
     applyDepth(std::move(depth));
 
-    char buf[128];
+    char buf[160];
     std::snprintf(buf, sizeof(buf), "Depth estimated in %.1f s.", r.seconds);
     setStatus(StatusLevel::Success, buf);
+    // Then let TripoSR predict the hidden back of the main subject (shown when it is ready).
+    if (depthEstimator_.config.full3d && !depthEstimator_.config.dummy && !r.maskPath.empty()) {
+        std::string stem = fs::u8path(r.rgbPath).filename().u8string();
+        if (stem.size() > 8) stem = stem.substr(0, stem.size() - 8);  // strip "_rgb.png"
+        if (depthEstimator_.startFull3D(r.rgbPath, r.maskPath, stem))
+            setStatus(StatusLevel::Busy, std::string(buf) + " Predicting the full 3D shape (TripoSR)...");
+    }
 }
 
 bool App::loadDepthFile(const std::string& path) {
@@ -592,6 +650,16 @@ void App::applyDepth(DepthImage depth) {
     depth_ = std::move(depth);
     depthPreview_.create(ImageLoader::colorizeDepth(depth_), false);
     rebuildMesh();
+    if (immersiveMode_ && options_.pickCenter) {  // scripted test of the mouse-drag ray pick
+        const ImGuiIO& io = ImGui::GetIO();
+        glm::vec3 hit;
+        if (pickSurface(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f, hit)) {
+            placePos_ = hit;
+            customPlace_ = true;
+            placeSnapY_ = false;
+            std::printf("[pick] centre ray hit (%.2f, %.2f, %.2f)\n", hit.x, hit.y, hit.z);
+        }
+    }
     if (immersiveMode_) {
         placePhotoInWorld();
         // Orbit the planted photo instead of jumping back to the v1 photo camera.
@@ -608,6 +676,171 @@ void App::applyDepth(DepthImage depth) {
     } else {
         frameOriginalView();
         lighting_.placePointLights(scene_.center(), scene_.radius());
+    }
+}
+
+float App::waterSurfaceAt(float x, float z) const {
+    float h = -1e30f;
+    for (const WaterBody& w : world_.waters()) {
+        const glm::vec3 a = glm::vec3(w.model * glm::vec4(w.boundsMin, 1.0f));
+        const glm::vec3 b = glm::vec3(w.model * glm::vec4(w.boundsMax, 1.0f));
+        if (x >= std::min(a.x, b.x) && x <= std::max(a.x, b.x) && z >= std::min(a.z, b.z) && z <= std::max(a.z, b.z))
+            h = std::max(h, w.level);
+    }
+    return h;
+}
+
+bool App::pickSurface(float mx, float my, glm::vec3& hit) const {
+    // Ray through the cursor, marched against "what you could stand on": terrain, walkable
+    // collider tops (decks, terraces, steps, roofs) and water surfaces; bisection refines the hit.
+    const ImGuiIO& io = ImGui::GetIO();
+    const float w = io.DisplaySize.x, h = io.DisplaySize.y;
+    if (w <= 0.0f || h <= 0.0f) return false;
+    const glm::mat4 inv = glm::inverse(camera_.projection(w / h) * camera_.view());
+    const glm::vec2 ndc(2.0f * mx / w - 1.0f, 1.0f - 2.0f * my / h);
+    const glm::vec4 a = inv * glm::vec4(ndc, -1.0f, 1.0f), b = inv * glm::vec4(ndc, 1.0f, 1.0f);
+    const glm::vec3 o = glm::vec3(a) / a.w;
+    const glm::vec3 d = glm::normalize(glm::vec3(b) / b.w - o);
+    auto surface = [&](const glm::vec3& p) {
+        const float t = world_.terrain().heightAt(p.x, p.z);
+        float g = world_.collision().groundHeight(p.x, p.z, p.y, 0.0f, t);
+        const float wl = waterSurfaceAt(p.x, p.z);
+        if (wl <= p.y) g = std::max(g, wl);
+        return g;
+    };
+    float prev = 0.0f, t = 0.05f;
+    const float maxT = std::min(camera_.farPlane, 2500.0f);
+    while (t < maxT) {
+        const glm::vec3 p = o + d * t;
+        // Ray went into something solid (a wall, a statue): stand on top of it, never inside.
+        if (world_.collision().blocked({p.x, p.z}, 0.01f, p.y - 0.02f, p.y + 0.02f, 0.0f)) {
+            const float tg = world_.terrain().heightAt(p.x, p.z);
+            hit = {p.x, world_.collision().groundHeight(p.x, p.z, p.y + 200.0f, 0.0f, tg), p.z};
+            return true;
+        }
+        if (p.y <= surface(p)) {
+            float lo = prev, hi = t;
+            for (int i = 0; i < 24; ++i) {
+                const float m = 0.5f * (lo + hi);
+                const glm::vec3 q = o + d * m;
+                (q.y <= surface(q) ? hi : lo) = m;
+            }
+            const glm::vec3 q = o + d * hi;
+            hit = {q.x, surface(q), q.z};
+            return true;
+        }
+        prev = t;
+        t += std::max(0.1f, t * 0.01f);
+    }
+    return false;
+}
+
+bool App::fitSubjectAt(glm::vec3& pos) const {
+    if (!scene_.hasReconstruction()) return true;
+    const float h = std::max(scene_.boundsMax().y - scene_.boundsMin().y, 0.15f);
+    const glm::vec3 ext = (scene_.boundsMax() - scene_.boundsMin()) * (photoHeightM_ / h);
+    const float r = std::max(0.5f * std::max(ext.x, ext.z) * 0.8f, 0.1f);  // footprint circle
+    const CollisionWorld& cw = world_.collision();
+    constexpr float kStep = 0.3f;  // kerbs, plinth edges and deck lips may be overhung
+    glm::vec2 q(pos.x, pos.z);
+    float feet = pos.y;
+    for (int i = 0; i < 4; ++i) {
+        q = cw.pushOut(q, r, feet, feet + photoHeightM_, kStep);
+        const float t = world_.terrain().heightAt(q.x, q.y);
+        feet = cw.groundHeight(q.x, q.y, pos.y + kStep, 0.0f, t);  // same level as dropped: never climbs
+    }
+    if (!cw.blocked(q, r, feet, feet + photoHeightM_, kStep)) {
+        pos = {q.x, feet, q.y};
+        return true;
+    }
+    // Wedged between obstacles (pushed out of a cabin into the trees beside it): spiral out
+    // from the requested spot and take the nearest place with room for the whole footprint.
+    const glm::vec2 c(pos.x, pos.z);
+    const float maxR = 2.0f * r + 4.0f;
+    for (int i = 1; i < 400; ++i) {
+        const float rad = std::sqrt(static_cast<float>(i)) * std::max(0.25f, 0.35f * r);
+        if (rad > maxR) break;
+        const float a = i * 2.39996f;
+        const glm::vec2 p = c + rad * glm::vec2(std::cos(a), std::sin(a));
+        const float t = world_.terrain().heightAt(p.x, p.y);
+        const float g = cw.groundHeight(p.x, p.y, pos.y + kStep, 0.0f, t);
+        if (!cw.blocked(p, r, g, g + photoHeightM_, kStep) && !world_.waterTooDeep(p.x, p.y, g, 0.3f)) {
+            pos = {p.x, g, p.y};
+            return true;
+        }
+    }
+    return false;
+}
+
+void App::togglePlaceMode() {
+    if (placeMode_) {
+        placeMode_ = false;
+        // Orbit the subject where it now stands: ready for a drone photo (F).
+        const glm::vec3 focus = scene_.photo().model * glm::vec4(scene_.center(), 1.0f);
+        camera_.target = focus;
+        camera_.distance = std::max(photoHeightM_ * 3.2f, 2.0f);
+        setStatus(StatusLevel::Info, "Subject placed. Press F for the drone camera to take its photo.");
+        return;
+    }
+    if (!immersiveMode_ || !scene_.hasReconstruction()) {
+        setStatus(StatusLevel::Error, "Load a photo into a world first, then press M to move it.");
+        return;
+    }
+    if (walkMode_.active()) toggleWalkMode();
+    if (photoMode_.active()) togglePhotoMode();
+    placeMode_ = true;
+    placePos_ = placedPos_;
+    placeYawDeg_ = placedYawDeg_;
+    placeSnapY_ = false;
+    setStatus(StatusLevel::Info, "Placing: drag to move, wheel to turn, Shift+wheel to resize, Enter/Esc when done.");
+}
+
+void App::drawPlaceHud() {
+    if (!placeMode_) return;
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    const float fs = std::max(14.0f, vp->Size.y * 0.02f);
+    ImFont* f = ImGui::GetFont();
+    char top[96];
+    std::snprintf(top, sizeof(top), "PLACE SUBJECT   %.0f deg   %.2f m tall", std::fmod(std::fmod(placeYawDeg_, 360.0f) + 360.0f, 360.0f),
+                  photoHeightM_);
+    const char* hint = "Left-drag: move  |  Wheel: turn  |  Shift+wheel: resize  |  Right-drag: orbit  |  Enter / Esc / M: done";
+    const ImVec2 ts = f->CalcTextSizeA(fs * 0.85f, 1e9f, 0.0f, hint);
+    const float cx = vp->Pos.x + vp->Size.x * 0.5f, y = vp->Pos.y + vp->Size.y - fs * 2.2f;
+    dl->AddRectFilled(ImVec2(cx - ts.x * 0.5f - 12, y - fs * 1.4f), ImVec2(cx + ts.x * 0.5f + 12, y + fs * 1.1f),
+                      IM_COL32(0, 0, 0, 120), 8.0f);
+    const ImVec2 t1 = f->CalcTextSizeA(fs, 1e9f, 0.0f, top);
+    dl->AddText(f, fs, ImVec2(cx - t1.x * 0.5f, y - fs * 1.25f), IM_COL32(255, 220, 120, 240), top);
+    dl->AddText(f, fs * 0.85f, ImVec2(cx - ts.x * 0.5f, y), IM_COL32(255, 255, 255, 220), hint);
+}
+
+void App::keepCameraAboveGround() {
+    // Height the eye must stay above at (x, z): terrain (sampled around the eye so the near
+    // plane never clips a slope) or the surface of any pool/lake/river it is over; in the
+    // classic viewer, the ground plane under the reconstruction.
+    float margin = 0.6f;  // clears low box hedges and kerbs too
+    auto floorAt = [&](float x, float z) -> float {
+        if (!immersiveMode_) return scene_.ground().model[3].y;
+        float h = -1e30f;
+        constexpr float r = 0.6f;
+        const glm::vec2 offs[5] = {{0, 0}, {r, 0}, {-r, 0}, {0, r}, {0, -r}};
+        for (const glm::vec2& o : offs) h = std::max(h, world_.terrain().heightAt(x + o.x, z + o.y));
+        return std::max(h, waterSurfaceAt(x, z) + 0.15f);
+    };
+    if (!immersiveMode_) {
+        if (!scene_.showGround || !scene_.hasReconstruction()) return;
+        margin = 0.01f + 0.01f * scene_.radius();
+    }
+    // The orbit target itself must not be buried (panning down into a hill).
+    const float tFloor = floorAt(camera_.target.x, camera_.target.z) + 0.05f;
+    if (camera_.target.y < tFloor) camera_.target.y = tFloor;
+    for (int it = 0; it < 3; ++it) {  // the eye moves horizontally as pitch changes: refine
+        const glm::vec3 eye = camera_.position();
+        const float need = floorAt(eye.x, eye.z) + margin;
+        if (eye.y >= need) return;
+        const float s = (need - camera_.target.y) / std::max(camera_.distance, 1e-4f);
+        if (s < 0.999f) camera_.pitch = std::min(std::max(camera_.pitch, std::asin(s) + 1e-3f), 1.55f);
+        else camera_.target.y += need - eye.y;  // orbiting from right above the ground: lift
     }
 }
 
@@ -644,10 +877,34 @@ void App::rebuildMesh() {
         return;
     }
     reconStats_ = r.stats;
+    if (full3dActive()) {
+        // Fit the predicted mesh into the depth reconstruction's box: same height, centred on it,
+        // so placement, framing and the original-view camera all keep working.
+        MeshData m = full3dMesh_;
+        const glm::vec3 tc = 0.5f * (r.mesh.boundsMin + r.mesh.boundsMax);
+        const glm::vec3 sc = 0.5f * (m.boundsMin + m.boundsMax);
+        const float k = (r.mesh.boundsMax.y - r.mesh.boundsMin.y) / std::max(m.boundsMax.y - m.boundsMin.y, 1e-6f);
+        for (Vertex& v : m.vertices) v.position = tc + (v.position - sc) * k;
+        m.computeBounds();
+        reconStats_.vertexCount = m.vertices.size();
+        reconStats_.triangleCount = m.triangleCount();
+        reconStats_.solid = true;
+        scene_.setReconstruction(m, full3dTex_.id());
+        renderer_.modern.photoNormalTex = 0;  // the depth normal map is in photo UVs, not atlas UVs
+        if (immersiveMode_) placePhotoInWorld();
+        return;
+    }
     scene_.setReconstruction(r.mesh, activePhotoTexture());
     photoNormalTex_.create(computeDepthNormalMap(depth_, recon_), false);
     renderer_.modern.photoNormalTex = photoNormalTex_.id();
     if (immersiveMode_) placePhotoInWorld();
+}
+
+bool App::full3dActive() const {
+    // The prediction is of the main subject only, cut out: other subject choices, the
+    // un-isolated photo and the flat-plane baseline use the depth relief.
+    return useFull3d_ && full3dReady_ && full3dTex_.valid() && recon_.isolateSubject && !recon_.flatPlane &&
+           subjectChoice_ == 1 && !photoMask_.empty();
 }
 
 GLuint App::activePhotoTexture() const {
@@ -767,8 +1024,19 @@ void App::handleInput(float dt) {
     ImGuiIO& io = ImGui::GetIO();
     bool escapeConsumed = false;
     if (!io.WantTextInput) {
-        if (ImGui::IsKeyPressed(ImGuiKey_F, false)) togglePhotoMode();
-        if (ImGui::IsKeyPressed(ImGuiKey_G, false)) toggleWalkMode();
+        if (ImGui::IsKeyPressed(ImGuiKey_F, false)) {
+            if (placeMode_) togglePlaceMode();
+            togglePhotoMode();
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_G, false)) {
+            if (placeMode_) togglePlaceMode();
+            toggleWalkMode();
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_M, false) && !photoMode_.active() && !walkMode_.active()) togglePlaceMode();
+        if (placeMode_ && (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_Enter, false))) {
+            togglePlaceMode();
+            escapeConsumed = true;
+        }
         if (photoMode_.active() && ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
             togglePhotoMode();
             escapeConsumed = true;
@@ -781,7 +1049,34 @@ void App::handleInput(float dt) {
     int winW = 0, winH = 0;
     glfwGetWindowSize(window_, &winW, &winH);
 
-    if (!io.WantCaptureMouse) {
+    if (placeMode_ && !io.WantCaptureMouse) {
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) {
+            glm::vec3 hit;
+            if (pickSurface(io.MousePos.x, io.MousePos.y, hit) && fitSubjectAt(hit)) {
+                placePos_ = hit;
+                customPlace_ = true;
+                placeSnapY_ = false;
+                placePhotoInWorld();
+            }
+        }
+        if (io.MouseWheel != 0.0f) {
+            const float oldH = photoHeightM_;
+            if (io.KeyShift) photoHeightM_ = std::clamp(photoHeightM_ * std::pow(1.1f, io.MouseWheel), 0.1f, 40.0f);
+            else placeYawDeg_ += io.MouseWheel * 15.0f;
+            glm::vec3 p = customPlace_ ? placePos_ : placedPos_;
+            if (fitSubjectAt(p)) {
+                placePos_ = p;
+                customPlace_ = true;
+                placeSnapY_ = false;
+                placePhotoInWorld();
+            } else {
+                photoHeightM_ = oldH;  // would grow into a wall or rock: keep the old size
+                setStatus(StatusLevel::Info, "No room to make it bigger here.");
+            }
+        }
+        if (ImGui::IsMouseDown(ImGuiMouseButton_Right)) camera_.orbit(io.MouseDelta.x, io.MouseDelta.y);
+        else if (ImGui::IsMouseDown(ImGuiMouseButton_Middle)) camera_.pan(io.MouseDelta.x, io.MouseDelta.y, static_cast<float>(winH));
+    } else if (!io.WantCaptureMouse) {
         const bool left = ImGui::IsMouseDown(ImGuiMouseButton_Left);
         const bool panDrag = ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
                              ImGui::IsMouseDown(ImGuiMouseButton_Middle) || (left && io.KeyShift);

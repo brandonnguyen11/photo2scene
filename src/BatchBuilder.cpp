@@ -50,6 +50,7 @@ void BatchBuilder::add(const MeshData& mesh, const glm::mat4& model, const glm::
             hi = glm::max(hi, p);
         }
         c = 0.5f * (lo + hi);
+        if (onSolid && castsShadow) onSolid(lo, hi, material);
     }
     const Key key{static_cast<int>(std::floor(c.x / cellSize_)),
                   static_cast<int>(std::floor(c.z / cellSize_)), castsShadow};

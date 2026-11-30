@@ -48,7 +48,7 @@ const glm::vec3 kGravel(0.78f, 0.70f, 0.56f);
 const glm::vec3 kHedge(0.20f, 0.34f, 0.12f);
 const glm::vec3 kYew(0.11f, 0.22f, 0.09f);
 const glm::vec3 kPaving(0.80f, 0.76f, 0.68f);
-const glm::vec3 kBasinFloor(0.32f, 0.34f, 0.30f);
+const glm::vec3 kBasinFloor(0.66f, 0.66f, 0.60f);  // pale limestone: the water, not the floor, gives the colour
 
 // Meshes with real dimensions (water shaders animate in local units).
 MeshData rectGrid(float w, float d, int nx, int nz) {
@@ -474,8 +474,15 @@ void World::buildVersailles() {
     // =====================================================================
     // 2. PARTERRE D'EAU terrace (y = 6)
     // =====================================================================
-    paveBox(-150.0f, 60.0f, 150.0f, kFacadeZ + 14.0f, kTerraceY, kGravel, WorldMaterial::Gravel);
-    paveBox(-24.0f, 60.0f, 24.0f, kFacadeZ - 4.0f, kTerraceY + 0.02f, kPaving, WorldMaterial::Stone);
+    // Paving stops at the pools (x 9..51 on each side, z 67..89): a slab a few cm under the
+    // basin floor shadowed it in the coarser shadow cascades (half the pool went dark).
+    paveBox(-150.0f, 60.0f, 150.0f, 67.0f, kTerraceY, kGravel, WorldMaterial::Gravel);
+    paveBox(-150.0f, 89.0f, 150.0f, kFacadeZ + 14.0f, kTerraceY, kGravel, WorldMaterial::Gravel);
+    paveBox(-150.0f, 67.0f, -51.0f, 89.0f, kTerraceY, kGravel, WorldMaterial::Gravel);
+    paveBox(51.0f, 67.0f, 150.0f, 89.0f, kTerraceY, kGravel, WorldMaterial::Gravel);
+    paveBox(-24.0f, 60.0f, 24.0f, 67.0f, kTerraceY + 0.02f, kPaving, WorldMaterial::Stone);
+    paveBox(-24.0f, 89.0f, 24.0f, kFacadeZ - 4.0f, kTerraceY + 0.02f, kPaving, WorldMaterial::Stone);
+    paveBox(-9.0f, 67.0f, 9.0f, 89.0f, kTerraceY + 0.02f, kPaving, WorldMaterial::Stone);
     for (float sx : {-1.0f, 1.0f}) {
         const float x0 = sx > 0 ? 9.0f : -51.0f, x1 = sx > 0 ? 51.0f : -9.0f;
         const float z0 = 67.0f, z1 = 89.0f;
@@ -540,7 +547,7 @@ void World::buildVersailles() {
         const float R = 15.0f;
         b.add(arch::lathe(rimProfile(R), 160, nullptr, false, false), T(c), kMarble, matId(WorldMaterial::Marble));
         collideCyl(c.x, c.z, R + 0.85f, c.y - 1.0f, c.y + 0.76f);
-        b.add(makeDiscMesh(R, 4, 96), T(c + glm::vec3(0, 0.02f, 0)), kBasinFloor, matId(WorldMaterial::Stone), false);
+        b.add(makeDiscMesh(R, 4, 96), T(c + glm::vec3(0, 0.05f, 0)), kBasinFloor, matId(WorldMaterial::Stone), false);
         addWater(makeDiscMesh(R, 48, 160), T(c + glm::vec3(0, 0.58f, 0)), kLatonaY + 0.58f, 0.08f,
                  {0.02f, 0.06f, 0.07f}, {0.06f, 0.13f, 0.13f}, 0.12f);
         // Concentric marble tiers rising to the gilded statue of Latona.
@@ -708,7 +715,7 @@ void World::buildVersailles() {
             const glm::vec3 c(sx * 38.0f, kLatonaY, -8.0f);
             b.add(arch::lathe(rimProfile(5.5f), 96, nullptr, false, false), T(c), kMarble, matId(WorldMaterial::Marble));
             collideCyl(c.x, c.z, 6.35f, c.y - 1.0f, c.y + 0.76f);
-            b.add(makeDiscMesh(5.5f, 3, 48), T(c + glm::vec3(0, 0.02f, 0)), kBasinFloor, matId(WorldMaterial::Stone), false);
+            b.add(makeDiscMesh(5.5f, 3, 48), T(c + glm::vec3(0, 0.05f, 0)), kBasinFloor, matId(WorldMaterial::Stone), false);
             addWater(makeDiscMesh(5.5f, 20, 72), T(c + glm::vec3(0, 0.58f, 0)), kLatonaY + 0.58f, 0.08f,
                      {0.02f, 0.06f, 0.07f}, {0.06f, 0.13f, 0.13f}, 0.12f);
             b.add(arch::blob(1.2f, 2, 0.3f, 1.5f, sx * 5.0f), T(c + glm::vec3(0, 0.8f, 0)) * S({1.0f, 0.7f, 1.0f}), kGold,
@@ -732,7 +739,7 @@ void World::buildVersailles() {
         b.add(arch::lathe(rimProfile(rx), 192, nullptr, false, false), T(c) * S({1.0f, 1.0f, rz / rx}), kMarble,
               matId(WorldMaterial::Marble));
         collideEllipse({c.x, c.z}, {rx + 0.85f, rz + 0.85f}, c.y - 1.0f, c.y + 0.76f);
-        b.add(ellipseDisc(rx, rz, 4, 96), T(c + glm::vec3(0, 0.02f, 0)), kBasinFloor, matId(WorldMaterial::Stone), false);
+        b.add(ellipseDisc(rx, rz, 4, 96), T(c + glm::vec3(0, 0.05f, 0)), kBasinFloor, matId(WorldMaterial::Stone), false);
         addWater(ellipseDisc(rx, rz, 60, 192), T(c + glm::vec3(0, 0.58f, 0)), 0.58f, 0.1f, {0.03f, 0.10f, 0.13f},
                  {0.12f, 0.26f, 0.26f}, 0.1f);
         // Apollo's chariot rising from the water: gilded horses, chariot, god, tritons.
@@ -837,7 +844,7 @@ void World::buildVersailles() {
                 fi.params = {U(rng) * 6.2831f, 0.8f + 0.4f * U(rng), 0.85f + 0.3f * U(rng), 0.0f};
                 inst[sp].push_back(fi);
             }
-        forest_.upload(species, inst, 96.0f);
+        uploadForest(species, inst, 96.0f);
         for (const auto& list : inst)
             for (const ForestInstance& fi : list)
                 if (std::abs(fi.posScale.x) < 700.0f && std::abs(fi.posScale.z) < 900.0f)

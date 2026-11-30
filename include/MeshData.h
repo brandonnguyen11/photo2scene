@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 struct Vertex {
@@ -28,6 +29,11 @@ struct MeshData {
 };
 
 // Unit ground plane on y = 0 spanning x,z in [-1, 1], normal +Y.
+// Wavefront OBJ (v / vt / vn / f, triangles or polygons fanned). One vertex per distinct
+// v/vt/vn triple; vt is flipped to this project's convention (v = 0 at the image's top row).
+// Missing normals are computed. Returns false (and sets *error) on failure.
+bool loadObjMesh(const std::string& path, MeshData& out, std::string* error = nullptr);
+
 MeshData makePlaneMesh();
 // Axis-aligned cube centered at the origin with flat normals.
 MeshData makeCubeMesh(float halfSize);

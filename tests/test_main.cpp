@@ -266,6 +266,25 @@ static void testBatchBuilder() {
     CHECK(windingMatchesNormals(mir));
 }
 
+static void testObjLoader() {
+    std::printf("OBJ loader\n");
+    const std::string path = "test_quad.obj";
+    {
+        std::FILE* f = std::fopen(path.c_str(), "w");
+        std::fputs("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
+                   "vn 0 0 1\nf 1/1/1 2/2/1 3/3/1 4/4/1\n", f);
+        std::fclose(f);
+    }
+    MeshData m;
+    std::string err;
+    CHECK(loadObjMesh(path, m, &err));
+    CHECK(m.triangleCount() == 2 && m.vertices.size() == 4);
+    CHECK(std::abs(m.vertices[0].uv.y - 1.0f) < 1e-6f);  // vt flipped: v = 0 at the image top
+    CHECK(std::abs(m.vertices[2].normal.z - 1.0f) < 1e-6f);
+    CHECK(!loadObjMesh("does_not_exist.obj", m, &err));
+    std::remove(path.c_str());
+}
+
 static void testSolidify() {
     std::printf("subject matte + solidify\n");
     DepthImage depth = makeDepth(64, 64, 0.2f);
@@ -330,6 +349,7 @@ int main() {
     testArchKit();
     testBatchBuilder();
     testSolidify();
+    testObjLoader();
     std::printf("\n%d/%d checks passed\n", g_checks - g_failures, g_checks);
     return g_failures == 0 ? 0 : 1;
 }

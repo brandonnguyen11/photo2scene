@@ -53,6 +53,9 @@ struct AppOptions {
     int warmupFrames = 8;
     float photoDemo = -2.0f;
     bool walk = false;
+    bool hasPlace = false;            // --place x,z,yawDeg: put the subject there (placement test)
+    float place[3] = {0, 0, 0};
+    bool pickCenter = false;          // --pickcenter: place the subject where the screen centre points (pick test)
     bool walkForward = false;         // --walkfwd: scripted sprint forward (collision test)                // --walk: start in first-person walk mode          // --photo D: enter drone mode (D<0 HUD only; 0..1 print development)
 };
 
@@ -134,6 +137,27 @@ private:
     int subjectCount_ = 0;
     int subjectChoice_ = 1;    // 1..N = that ranked subject, 0 = everyone detected
     void applySubjectChoice();
+    void keepCameraAboveGround();
+    // Interactive placement (M): drag the subject over the scene, wheel turns it, Shift+wheel scales.
+    bool placeMode_ = false;
+    bool customPlace_ = false;   // subject stands at placePos_ instead of the world's photo spot
+    bool placeSnapY_ = false;    // placePos_.y still has to be found (set from --place)
+    glm::vec3 placePos_{0.0f};
+    float placeYawDeg_ = 0.0f;
+    glm::vec3 placedPos_{0.0f};  // where placePhotoInWorld last put the subject
+    float placedYawDeg_ = 0.0f;
+    void togglePlaceMode();
+    // Slides the subject's footprint out of rocks/walls/trees; false if no room at all there.
+    bool fitSubjectAt(glm::vec3& feet) const;
+    bool pickSurface(float mouseX, float mouseY, glm::vec3& hit) const;
+    float waterSurfaceAt(float x, float z) const;  // highest water level over (x, z), or -inf
+    void drawPlaceHud();
+    // Full-3D completion (TripoSR): predicted 360-degree mesh of the main subject.
+    MeshData full3dMesh_;
+    Texture2D full3dTex_;
+    bool full3dReady_ = false;
+    bool useFull3d_ = true;    // use the AI mesh instead of the depth relief when available
+    bool full3dActive() const;  // orbit camera never dips under terrain / water / ground plane
     ImageRGBA photoAlbedo_;    // intrinsic albedo (empty if unavailable)
     bool useDelit_ = true;     // relight the shading-free albedo instead of the raw photo
     GLuint activePhotoTexture() const;

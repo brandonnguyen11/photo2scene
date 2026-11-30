@@ -127,6 +127,7 @@ To use a different interpreter, set the `P2S_PYTHON` environment variable or cha
 | P | Screenshot (scene only) → `outputs/` |
 | F | Drone camera / polaroid mode (Esc or F to leave) |
 | G | Walk mode: WASD, Shift sprint, Space jump, mouse look, Tab frees the mouse (Esc or G to leave) |
+| M | Move the subject: left-drag it anywhere (ground, docks, terraces, roofs), wheel turns, Shift+wheel resizes, right-drag orbits; Enter/Esc when done, then F for a drone photo |
 
 **Drone camera**: WASD fly · E/Space up · Q/C down · Shift boost · Alt slow · drag to look ·
 scroll to zoom · `[` `]` aperture · click or Enter to shoot.
@@ -153,6 +154,9 @@ Photo2Scene [--image photo.jpg] [--depth depth.png] [--dummy] [--size WxH]
             [--classic] [--debug N] [--cam tx,ty,tz,yawDeg,pitchDeg,dist] [--frames N]
             [--photo D]   (drone mode for scripted shots: D<0 HUD only, 0..1 print development,
                            1 also saves the print)
+            [--walk] [--walkfwd]       (first person; walkfwd sprints forward: collision test)
+            [--place x,z,yawDeg]       (stand the subject there instead of the world's photo spot)
+            [--pickcenter]             (place it where the screen centre points: ray-pick test)
 ```
 
 `--screenshot` renders, saves and exits after any depth job finishes. With `--export` it also writes

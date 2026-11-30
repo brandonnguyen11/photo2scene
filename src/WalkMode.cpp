@@ -27,6 +27,8 @@ std::string WalkMode::takeStatus() {
 
 float WalkMode::groundAt(const World& world, float x, float z, float feetY) const {
     const float t = world.terrain().heightAt(x, z);
+    // feetY = +inf means "spawning": stand on the ground or a deck/terrace near it, never a roof
+    if (feetY > 1e3f) return world.collision().groundHeight(x, z, t + 2.5f, 0.5f, t);
     return world.collision().groundHeight(x, z, feetY, kStep, t);
 }
 

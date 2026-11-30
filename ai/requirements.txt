@@ -6,3 +6,10 @@ opencv-python>=4.8
 numpy>=1.24
 pillow>=10.0         # used by the Hugging Face image processor
 torchvision>=0.20   # fast image processors for the detector + SAM 2.1 subject segmentation
+scipy>=1.11          # mesh connected components (full-3D)
+# Full-3D completion (ai/image_to_3d.py, TripoSR vendored in ai/third_party/TripoSR; weights ~1.7 GB download on first use)
+omegaconf>=2.3
+einops>=0.7
+trimesh>=4.0
+scikit-image>=0.22   # marching cubes (replaces TripoSR's CUDA torchmcubes)
+huggingface-hub>=0.20

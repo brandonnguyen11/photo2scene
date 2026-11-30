@@ -15,6 +15,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <tuple>
 #include <vector>
@@ -59,6 +60,9 @@ public:
 
     BatchData build() const;
     size_t triangleCount() const { return triangles_; }
+    // Called for every shadow-casting piece with its world-space bounds and material
+    // (the world uses it to give solid props colliders automatically).
+    std::function<void(const glm::vec3& mn, const glm::vec3& mx, int material)> onSolid;
     void clear();
 
 private:
