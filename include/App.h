@@ -128,7 +128,12 @@ private:
     std::string depthPathInput_;
     ImageRGBA photo_;     // texture source (Python-preprocessed when available)
     DepthImage depth_;
-    DepthImage photoMask_;     // subject matte (empty if unavailable)
+    DepthImage photoMask_;     // subject matte in use (empty if unavailable)
+    DepthImage photoMaskMain_; // soft matte of the main subject from Python
+    DepthImage photoPeople_;   // instance labels (value * 255 = subject rank, 0 = background)
+    int subjectCount_ = 0;
+    int subjectChoice_ = 1;    // 1..N = that ranked subject, 0 = everyone detected
+    void applySubjectChoice();
     ImageRGBA photoAlbedo_;    // intrinsic albedo (empty if unavailable)
     bool useDelit_ = true;     // relight the shading-free albedo instead of the raw photo
     GLuint activePhotoTexture() const;

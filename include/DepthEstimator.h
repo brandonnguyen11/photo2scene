@@ -19,6 +19,7 @@ struct DepthJobResult {
     std::string depthPath;   // 16-bit PNG, 1.0 = nearest                   -> geometry
     std::string maskPath;    // optional subject matte (8-bit)              -> cut-out
     std::string albedoPath;  // optional intrinsic albedo (shading removed) -> relighting
+    std::string peoplePath;  // optional instance labels (0 = bg, k = subject rank k) -> subject picker
     std::string error;       // human-readable failure reason
     std::string log;         // full stdout/stderr of the Python process
     double seconds = 0.0;    // wall-clock time including Python start-up

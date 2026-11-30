@@ -32,7 +32,8 @@ All files are written to `--output-dir` with the prefix `<name>`.
 | `<name>_rgb.png` | 8-bit BGR→RGB PNG | The preprocessed photo: EXIF orientation applied, longest side ≤ 2048. **The app uses this as the texture** so it is pixel-aligned with the depth. |
 | `<name>_depth16.png` | 16-bit single-channel PNG, same width/height as `_rgb.png` | Normalized relative **inverse** depth. `65535` = nearest, `0` = farthest. Row 0 = top of the image. |
 | `<name>_depth_vis.png` | 8-bit color PNG | Preview only (inferno colormap). Not read by the app. |
-| `<name>_mask.png` | 8-bit single channel, same size | Subject matte, 255 = subject (optional; the app works without it). |
+| `<name>_mask.png` | 8-bit single channel, same size | Matte of the main subject, 255 = subject (optional; the app works without it). Made by RT-DETR v2 (boxes) + SAM 2.1 (box-prompted masks); GrabCut seeded by depth if those models are unavailable (`--segmenter`). Carried objects (ball, racket, bag) are merged into the person holding them. |
+| `<name>_people.png` | 8-bit single channel, same size | Instance labels: 0 = background, k = subject ranked k (1 = main: confidence x size x centrality x nearness). Drives the app's *Subject* picker. `_meta.json` lists them under `subjects`. |
 | `<name>_albedo.png` | 8-bit RGB, same size | Shading-free albedo from intrinsic decomposition (optional). Used for relighting when *Relight shading-free albedo* is on. |
 | `<name>_meta.json` | JSON | `model`, `device`, `width`, `height`, `model_load_ms`, `inference_ms`, `total_ms`, `raw_min`, `raw_max`, `convention`, `outputs`. Used for experiment timing tables. |
 

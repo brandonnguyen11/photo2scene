@@ -9,6 +9,7 @@
 //   --dummy       use synthetic depth instead of the AI model (pipeline test)
 //   --screenshot  render, save a PNG and exit (used for automated smoke tests)
 //   --yaw/--pitch initial camera orbit in degrees (with --screenshot)
+//   --cam         tx,ty,tz,yaw,pitch,dist orbit; with --image the target is relative to the planted photo
 //   --export      with --screenshot: also write original-view renders to outputs/
 
 #include "App.h"

@@ -40,8 +40,8 @@ struct ReconstructionSettings {
     // Subject isolation + solidification (v3)
     bool isolateSubject = true;     // use the subject matte (if available) to cut the mesh
     float maskThreshold = 0.5f;
-    bool solidify = true;           // close the shell: inflated back surface + side walls
-    float thickness = 0.35f;        // back-surface depth as a fraction of the subject width
+    bool solidify = true;           // close the shell: Poisson-inflated front/back + side walls
+    float thickness = 0.7f;         // body depth / width (1 = round limbs, ~0.6-0.7 = human torso)
 };
 
 struct ReconstructionStats {
