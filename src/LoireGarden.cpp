@@ -478,11 +478,11 @@ void World::buildLoireGarden() {
             arch::hedge(b, {{c.x + e, 0.05f, c.y - e}, {c.x - e, 0.05f, c.y - e}, {c.x - e, 0.05f, c.y + e}, {c.x + e, 0.05f, c.y + e}},
                         0.35f, 0.42f, kBox, matId(WorldMaterial::Hedge), true);
         for (int side = 0; side < 4; ++side)
-            for (float t = -bi + 0.6f; t <= bi - 0.6f; t += 0.6f) {
+            for (float t = -bi + 0.4f; t <= bi - 0.4f; t += 0.4f) {
                 const float m = (bi + bo) * 0.5f;
                 const glm::vec2 p = side == 0 ? glm::vec2(t, -m) : side == 1 ? glm::vec2(m, t) : side == 2 ? glm::vec2(-t, m) : glm::vec2(-m, -t);
                 const int fc = (static_cast<int>((t + 30.0f) / 2.4f) + q) % 5;
-                place(spFlower[fc], c.x + p.x + (U(rng) - 0.5f) * 0.3f, c.y + p.y + (U(rng) - 0.5f) * 0.3f, 1.0f + 0.4f * U(rng), 0.1f);
+                place(spFlower[fc], c.x + p.x + (U(rng) - 0.5f) * 0.3f, c.y + p.y + (U(rng) - 0.5f) * 0.3f, 1.3f + 0.4f * U(rng), 0.1f);
                 if (std::fmod(t + bi, 6.0f) < 0.6f)
                     arch::topiaryCone(b, T({c.x + p.x, 0.05f, c.y + p.y}), 2.6f, 0.55f, kYew, 0);
             }
@@ -512,23 +512,23 @@ void World::buildLoireGarden() {
                 arch::hedge(b, scroll, 0.3f, 0.36f, kBox);
                 arch::hedge(b, palm, 0.3f, 0.36f, kBox);
                 // flowers in the spiral eyes
-                for (int k = 0; k < 18; ++k) {
-                    const float a2 = U(rng) * 2.0f * kPi, r2 = U(rng) * 1.4f;
-                    place(spFlower[(q + 1) % 5], c.x + mx * 9.0f + std::cos(a2) * r2, c.y + mz * 9.0f + std::sin(a2) * r2, 1.0f, 0.06f);
-                }
-            }
+                for (int k = 0; k < 45 ; ++k) {
+                    const float a2 = U(rng) * 2.0f * kPi, r2 = U(rng) * 2.1f;
+                    place(spFlower[(q + k) % 5], c.x + mx * 9.0f + std::cos(a2) * r2, c.y + mz * 9.0f + std::sin(a2) * r2, 1.3f, 0.06f);
+                } }
+            
         // central basin with a gilded figure and a jet
         b.add(arch::lathe({{2.6f, -0.3f}, {2.6f, 0.4f}, {2.75f, 0.45f}, {2.75f, 0.55f}, {2.4f, 0.55f}, {2.4f, -0.3f}}, 48, nullptr, false, false),
               T({c.x, 0.0f, c.y}), kMarble, matId(WorldMaterial::Marble));
-        addWater(makeDiscMesh(2.4f, 8, 48), T({c.x, 0.45f, c.y}), 0.45f, 0.05f, {0.02f, 0.07f, 0.08f}, {0.08f, 0.17f, 0.17f}, 0.2f);
+        addWater(makeDiscMesh(2.4f, 8, 48), T({c.x, 0.45f, c.y}), 0.45f, 0.05f, {0.025f, 0.10f, 0.12f}, {0.10f, 0.25f, 0.20f}, 0.2f);
         collideCyl(c.x, c.y, 2.8f, -0.3f, 0.6f);
         arch::statue(b, T({c.x, 0.3f, c.y}) * Ry(q * 90.0f), 1.6f, kGold, matId(WorldMaterial::Gold), q * 2.3f + 1.0f, false);
         FountainJet j;
         j.origin = {c.x, 2.1f, c.y};
-        j.velocity = {0, 4.5f, 0};
-        j.spread = 0.06f;
-        j.size = 0.04f;
-        j.count = 350;
+        j.velocity = {0, 5.2f, 0};
+        j.spread = 0.2f;
+        j.size = 0.05f;
+        j.count = 550;
         jets_.push_back(j);
         // statues and Medici vases at the corners of each square
         for (float mx : {-1.0f, 1.0f})
@@ -558,6 +558,15 @@ void World::buildLoireGarden() {
         if (std::abs(x) < 10.0f) continue;
         arch::orangeTreeBox(b, T({x, 0.0f, 15.0f}), x * 0.31f);
         collideBox({x - 0.7f, 0.0f, 14.3f}, {x + 0.7f, 1.1f, 15.7f});
+
+        // adding flowers around the tree
+        for (int j = 0; j < 20; j++) {
+            const float angle = 2.0f *kPi * j / 20.0f;
+            const float flower1 = x + std::cos(angle) * 1.9f;
+            const float flower2 = 15.1f + std::sin(angle) * 1.9f;
+
+            place(spFlower[j % 5], flower1, flower2, 1.9f);
+        }
     }
 
     // =====================================================================
@@ -596,6 +605,15 @@ void World::buildLoireGarden() {
                                   rp.x + rp.z, 0);
                 }
             // rose arbor over the central crossing + fountain
+            const glm::vec3 newRoses[5] = {
+                {0.90f, 0.05f, 0.15f}, // red flower 
+                {1.00f, 0.45f, 0.65f}, // pink flower
+                {0.95f, 0.90f, 0.95f},  // white flower
+                {1.00f, 0.47f, 0.05f},  // orange
+                {0.10f, 0.35f, 0.92f}  // blue
+
+            };
+
             for (int k = 0; k < 4; ++k) {
                 std::vector<glm::vec3> arcP;
                 const float ang = k * 0.5f * kPi;
@@ -606,8 +624,8 @@ void World::buildLoireGarden() {
                 }
                 b.add(nature::tube(arcP, std::vector<float>(arcP.size(), 0.03f), 4, false), glm::mat4(1.0f), {0.12f, 0.13f, 0.12f},
                       matId(WorldMaterial::Iron));
-                for (int i = 2; i <= 10; i += 2)
-                    nature::shrub(b, T(arcP[i] - glm::vec3(0, 0.25f, 0)), 0.55f, {0.18f, 0.32f, 0.12f}, {0.85f, 0.15f, 0.25f}, 0.3f,
+                for (int i = 1; i <= 12; i += 1)
+                    nature::shrub(b, T(arcP[i] - glm::vec3(0, 0.25f, 0)), 0.55f, {0.18f, 0.32f, 0.12f}, newRoses [(k + i / 2) % 5] , 0.3f,
                                   c.x + k * 7.0f + i, 0);
             }
             b.add(arch::lathe({{1.3f, 0.0f}, {1.3f, 0.45f}, {1.45f, 0.5f}, {1.45f, 0.6f}, {1.15f, 0.6f}, {1.15f, 0.1f}}, 32, nullptr, false, false),
@@ -616,10 +634,10 @@ void World::buildLoireGarden() {
             collideCyl(c.x, c.y, 1.5f, -0.2f, 0.6f);
             FountainJet j;
             j.origin = {c.x, 0.65f, c.y};
-            j.velocity = {0, 3.5f, 0};
-            j.spread = 0.08f;
-            j.size = 0.035f;
-            j.count = 250;
+            j.velocity = {0, 5.5f, 0};
+            j.spread = 0.20f;
+            j.size = 0.070f;
+            j.count = 550;
             jets_.push_back(j);
         }
 
@@ -690,9 +708,40 @@ void World::buildLoireGarden() {
         b.add(arch::sweep(rp, rim, {0, 1, 0}, true, false), glm::mat4(1.0f), kTuffeauLight, matId(WorldMaterial::Stone));
         b.add(arch::prism(outline, kUpper - 0.4f, kUpper + 0.02f), glm::mat4(1.0f), {0.3f, 0.32f, 0.3f}, matId(WorldMaterial::Stone), false);
         collideEllipse({-25.0f, -160.0f}, {W + 1.0f, D + 1.0f}, kUpper - 1.0f, kUpper + 0.75f);
+
+        // adding two stone benches at the opppsite ends of the water mirror 
+        for (int side : {-1, 1}) {
+            const float benchX = -25.0f + side * 38.5f;
+
+            // adding the seat
+            b.add(arch::box(
+                {benchX - 0.55f, kUpper + .65f, -162.5f},
+                {benchX + 0.55f, kUpper + .9f, -157.5f}
+            ), glm::mat4(1.0f), kTuffeauLight,
+            matId(WorldMaterial::Stone));
+
+            // adding the legs of the bench
+            for (float z : {-162.0f, -158.0f}) {
+                b.add(arch::box (
+                    {benchX - 0.45f, kUpper, z - 0.25f},
+                    {benchX + 0.45f, kUpper + 0.65f, z + 0.25f}
+                ), glm::mat4(1.0f), kTuffeau,
+                matId(WorldMaterial::Stone));
+        }
+
+        // adding back part of the bench 
+        const float backX = benchX + side * 0.55f;
+
+        b.add(arch::box(
+            {backX - 0.15f, kUpper + 0.9f, -162.5f},
+            {backX + 0.15f, kUpper + 1.8f, -157.5f}
+        ),  glm::mat4(1.0f), kTuffeauLight,
+            matId(WorldMaterial::Stone));
+        }
+
         // swans
-        for (int s = 0; s < 2; ++s) {
-            const glm::vec3 p(-30.0f + s * 9.0f, kUpper + 0.6f, -158.0f + s * 3.0f);
+        for (int s = 0; s < 6; ++s) {
+            const glm::vec3 p(-36.0f + s * 6.0f, kUpper + 0.6f, -158.0f + (s % 2) * 6.0f);
             b.add(arch::blob(1.0f, 2, 0.08f, 2.0f, s), T(p) * S({0.35f, 0.2f, 0.55f}), {0.96f, 0.96f, 0.95f}, matId(WorldMaterial::Plain));
             b.add(nature::tube({p + glm::vec3(0, 0.1f, -0.35f), p + glm::vec3(0, 0.55f, -0.45f), p + glm::vec3(0, 0.72f, -0.62f)},
                                {0.06f, 0.05f, 0.04f}, 6, true), glm::mat4(1.0f), {0.96f, 0.96f, 0.95f}, matId(WorldMaterial::Plain));
@@ -789,6 +838,35 @@ void World::buildLoireGarden() {
         for (float x = -1200.0f; x < 1200.0f; x += 9.0f)
             for (float z : {kRiverZ - 92.0f, kRiverZ + 92.0f})
                 if (std::abs(x + 350.0f) > 14.0f && H(x, z) > kRiverLevel + 0.4f) place(spPoplar, x + (U(rng) - 0.5f) * 3.0f, z + (U(rng) - 0.5f) * 3.0f, 0.85f + 0.35f * U(rng));
+        
+        // adding benches along the river bank 
+        for (float x = -300.0f; x <= 300.0f; x += 60.0f) {
+            for (int side : {-1,1}) {
+                const float benchX = x;
+                const float benchZ = kRiverZ + side * 86.0f;
+                const float y = H(benchX, benchZ);
+
+                // adding the bench seat
+                b.add(arch::box(
+                    {benchX - 2.0f, y+ 1.0f, benchZ - 0.6f},
+                    {benchX + 2.0f, y + 1.4f, benchZ + 0.6f}
+                ), glm:: mat4(1.0f), kTuffeauLight, matId(WorldMaterial::Stone));
+
+                // adding the legs of the bench
+                for (float legX : {-1.5f, 1.5f}) {
+                    b.add(arch::box(
+                        {benchX + legX - 0.25f, y, benchZ - 0.5f},
+                        {benchX + legX + 0.25f, y + 1.0f, benchZ + 0.5f}
+                    ), glm::mat4(1.0f), kTuffeau, matId(WorldMaterial::Stone));
+                }
+
+                // adding the back portion of the bench 
+                b.add(arch::box(
+                    {benchX - 2.0f, y + 1.4f, benchZ + side * 0.6f - 0.2f},
+                    {benchX + 2.0f, y + 2.5f, benchZ + side * 0.6f + .2f}
+                ), glm::mat4(1.0f), kTuffeauLight, matId(WorldMaterial::Stone));
+            }
+        }
         // multi-arch stone bridge (like the old bridges of the Loire)
         const float bx = -350.0f, deck = 4.0f;
         const float z0 = kRiverZ - 100.0f, z1 = kRiverZ + 100.0f;
