@@ -609,7 +609,7 @@ void World::buildLoireGarden() {
             const glm::vec3 roses[3] = {
                 {0.92f, 0.05f, 0.15f}, // red rose 
                 {1.2f, 0.25f, 0.40f}, // pink rose
-                {0.95f, 0.55f, 0.70f} // white rose 
+                {0.95f, 0.55f, 0.70f} // lighter pink rose 
             };
 
             for (int k = 0; k < 4; ++k) {
