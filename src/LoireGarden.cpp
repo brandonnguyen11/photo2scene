@@ -605,13 +605,11 @@ void World::buildLoireGarden() {
                                   rp.x + rp.z, 0);
                 }
             // rose arbor over the central crossing + fountain
-            const glm::vec3 newRoses[5] = {
-                {0.90f, 0.05f, 0.15f}, // red flower 
-                {1.00f, 0.45f, 0.65f}, // pink flower
-                {0.95f, 0.90f, 0.95f},  // white flower
-                {1.00f, 0.47f, 0.05f},  // orange
-                {0.10f, 0.35f, 0.92f}  // blue
 
+            const glm::vec3 roses[3] = {
+                {0.92f, 0.05f, 0.15f}, // red rose 
+                {1.2f, 0.25f, 0.40f}, // pink rose
+                {0.95f, 0.55f, 0.70f} // white rose 
             };
 
             for (int k = 0; k < 4; ++k) {
@@ -625,7 +623,7 @@ void World::buildLoireGarden() {
                 b.add(nature::tube(arcP, std::vector<float>(arcP.size(), 0.03f), 4, false), glm::mat4(1.0f), {0.12f, 0.13f, 0.12f},
                       matId(WorldMaterial::Iron));
                 for (int i = 1; i <= 12; i += 1)
-                    nature::shrub(b, T(arcP[i] - glm::vec3(0, 0.25f, 0)), 0.55f, {0.18f, 0.32f, 0.12f}, newRoses [(k + i / 2) % 5] , 0.3f,
+                    nature::shrub(b, T(arcP[i] - glm::vec3(0, 0.25f, 0)), 0.55f, {0.18f, 0.32f, 0.12f}, roses [(k + i / 2) % 3] , 0.3f,
                                   c.x + k * 7.0f + i, 0);
             }
             b.add(arch::lathe({{1.3f, 0.0f}, {1.3f, 0.45f}, {1.45f, 0.5f}, {1.45f, 0.6f}, {1.15f, 0.6f}, {1.15f, 0.1f}}, 32, nullptr, false, false),
